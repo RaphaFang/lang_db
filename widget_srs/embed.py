@@ -1,29 +1,39 @@
-"""multilingual-e5-small 向量：voc_t 的字轉語意向量 + 相似詞現查。
-pip install sentence-transformers
+"""Qwen semantic vectors: "word + definition" in voc_t -> vector, plus live similarity search.
 
-核心觀念：一個字的向量只取決於「字本身 + 模型」，跟表裡有沒有別的字無關。
-所以向量進 DB 時算一次就固定，永遠不用因為新增別的字而重算。
-唯一要重跑 backfill() 的情況：換掉 MODEL（等於換座標系）。
-相似詞不預存，用 similar() 對當下整張表現查，永遠最新。
+A vector depends only on the word, its definition and the model, never on other rows, so it
+is computed once. It needs recomputing only when the definition or MODEL changes (a new
+model is a new coordinate system): set embedding_qwen to NULL and run backfill().
+Similar words are not stored; similar() queries the whole table live, so it is always current.
+
+  python3 -m widget_srs.embed --backfill    # compute every missing vector
 """
 
-import functools
+import math
+import os
 
-MODEL = "intfloat/multilingual-e5-small"  # 384 維、多語言，跨語言相似詞免費附送
-DIM = 384
-
-
-@functools.lru_cache(maxsize=1)
-def _model():
-    from sentence_transformers import SentenceTransformer
-
-    return SentenceTransformer(MODEL)
+MODEL = os.environ.get("LANG_EMBED_MODEL", "qwen3-embedding:8b-fp16")
+DIM = 1024  # native size is 4096; Qwen3 can be shortened, and pgvector indexes need <= 2000
+BATCH = 20
 
 
-def embed_word(word: str) -> list[float]:
-    """一個字 -> 384 個 float。e5 要求 'query:' 前綴。"""
-    v = _model().encode(f"query: {word}", normalize_embeddings=True)
-    return v.tolist()
+def _text(word, definition) -> str:
+    """The definition matters: with the word alone, the model leans on similar spelling."""
+    return f"{word}: {definition}" if definition else word
+
+
+def _shorten(vec) -> list[float]:
+    """Cut to DIM dimensions, then normalize back to unit length."""
+    v = vec[:DIM]
+    n = math.sqrt(sum(x * x for x in v))
+    return [x / n for x in v]
+
+
+def embed_cards(cards) -> list[list[float]]:
+    """[(word, definition), ...] -> one 1024-dimension vector per card."""
+    import ollama
+
+    resp = ollama.embed(model=MODEL, input=[_text(w, d) for w, d in cards])
+    return [_shorten(v) for v in resp["embeddings"]]
 
 
 def _vec_literal(vec) -> str:
@@ -35,38 +45,65 @@ def similar(conn, word_id, k=5):
     """跟 word_id 最近的 k 個字，餘弦距離，對當下整張表現查。回傳 [(word, lang), ...]。"""
     with conn.cursor() as cur:
         cur.execute(
-            """SELECT word, lang FROM voc_t
-               WHERE id != %s AND embedding IS NOT NULL
-               ORDER BY embedding <=> (SELECT embedding FROM voc_t WHERE id = %s)
+            """SELECT v.word, v.lang
+               FROM voc_t v, voc_t me
+               WHERE me.id = %s AND me.embedding_qwen IS NOT NULL
+                 AND v.id != me.id AND v.embedding_qwen IS NOT NULL
+               ORDER BY v.embedding_qwen <=> me.embedding_qwen
                LIMIT %s""",
-            (word_id, word_id, k),
+            (word_id, k),
         )
         return cur.fetchall()
 
 
-def backfill(conn):
-    """把還沒有向量的 row 補算。加完欄位後跑一次；或換 MODEL 後（先清空 embedding 再跑）。"""
+def missing(conn) -> list[tuple]:
+    """Words without a vector: [(id, word), ...]"""
     with conn.cursor() as cur:
-        cur.execute("SELECT id, word FROM voc_t WHERE embedding IS NULL")
+        cur.execute(
+            "SELECT id, word FROM voc_t WHERE embedding_qwen IS NULL ORDER BY created_at, word"
+        )
+        return cur.fetchall()
+
+
+def backfill(conn, on_progress=None):
+    """Compute missing vectors. Commits per batch, so a rerun continues where it stopped."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, word, definition FROM voc_t WHERE embedding_qwen IS NULL"
+        )
         rows = cur.fetchall()
-        for wid, word in rows:
-            cur.execute(
-                "UPDATE voc_t SET embedding = %s::vector WHERE id = %s",
-                (_vec_literal(embed_word(word)), wid),
+    conn.commit()  # embedding is slow; end the read transaction first
+    for i in range(0, len(rows), BATCH):
+        chunk = rows[i : i + BATCH]
+        vecs = embed_cards([(w, d) for _, w, d in chunk])
+        with conn.cursor() as cur:
+            cur.executemany(
+                "UPDATE voc_t SET embedding_qwen = %s::vector WHERE id = %s",
+                [(_vec_literal(v), r[0]) for v, r in zip(vecs, chunk, strict=True)],
             )
-    conn.commit()
+        conn.commit()
+        if on_progress:
+            on_progress(i + len(chunk), len(rows))
     return len(rows)
 
 
 def _selfcheck():
-    # 純函式：pgvector 字面值格式正確（不需模型/DB）
+    # pure functions, no model or DB needed
     assert _vec_literal([0.5, -1.0, 2.0]) == "[0.5,-1.0,2.0]"
-    assert _vec_literal([1, 2, 3]) == "[1,2,3]"
-    print("OK  embed._vec_literal")
-    # 模型測試很重（會下載 ~470MB），要驗跨語言就手動跑下面：
-    # v_cat, v_gato = embed_word("cat"), embed_word("gato")
-    # import numpy as np; assert np.dot(v_cat, v_gato) > 0.8  # 跨語言應該很近
+    assert _text("cat", "貓") == "cat: 貓" and _text("cat", None) == "cat"
+    v = _shorten([3.0, 4.0] + [0.0] * 4094)
+    assert len(v) == DIM and v[:2] == [0.6, 0.8]
+    print("OK  embed helpers")
 
 
 if __name__ == "__main__":
-    _selfcheck()
+    import sys
+
+    if "--backfill" in sys.argv:
+        from . import review
+
+        with review.get_conn() as c:
+            n = backfill(c, lambda a, b: print(f"  {a}/{b}", flush=True))
+        print(f"✓ Computed vectors for {n} words.")
+    else:
+        _selfcheck()

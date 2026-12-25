@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "lang-db",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["PSQL_USER=rapha", "/Users/fangsiyu/dev-env/bin/python3", "-m", "streamlit", "run", "app.py"],
+      "port": 8510
+    }
+  ]
+}

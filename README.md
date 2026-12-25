@@ -9,13 +9,14 @@ with spaced repetition and gives you active writing practice.
 
 ## Architecture
 
-One Postgres database (`lang`) and one Python package (`widget_srs/`).
+One Postgres database (`lang`), one Python package (`widget_srs/`), and a
+Streamlit UI on top (`app.py` plus one file per page in `ui/`). Both models are Qwen, run locally by Ollama.
 
 **Tables** (`schema/*.sql`):
 
 | table          | holds                                                                                          |
 | -------------- | ---------------------------------------------------------------------------------------------- |
-| `voc_t`        | the words: definition, pronunciation, sentences, synonyms/antonyms, and a pgvector `embedding` |
+| `voc_t`        | the words: definition, pronunciation, sentences, synonyms/antonyms, and a pgvector `embedding_qwen` |
 | `learning_t`   | per-word FSRS state (difficulty, stability, next review date)                                  |
 | `review_log_t` | every review, used to retrain the scheduler                                                    |
 | `group_t`      | word groupings                                                                                 |
@@ -24,19 +25,31 @@ One Postgres database (`lang`) and one Python package (`widget_srs/`).
 
 | module                  | does                                                        |
 | ----------------------- | ----------------------------------------------------------- |
-| `add_words.py`          | import words → cards via the Claude API                     |
-| `paste_import.py`       | same import, $0, using a web LLM subscription (copy/paste)  |
+| `llm.py`                | the text model: local Qwen by default, Claude API optional  |
+| `add_words.py`          | import words → cards from the command line                  |
+| `paste_import.py`       | same import, using a web LLM subscription (copy/paste)      |
+| `jobs.py`               | background worker for the UI: card drafts and embeddings    |
+| `models.py`             | which Ollama models are in memory, and releasing them       |
 | `embed.py`              | compute embeddings and find semantically similar words      |
 | `fsrs.py` / `review.py` | FSRS-5 scheduler and its database glue                      |
 | `run_review.py`         | the daily review session (passive recall)                   |
 | `practice.py`           | active practice: write sentences/paragraphs from a word set |
+| `drill.py`              | cloze and dictation: blanks, answer checking, counters      |
+| `coach.py`              | Qwen-written material: word comparisons and short readings  |
+| `speech.py`             | English audio from the macOS `say` command                  |
+| `store.py`              | small JSON files in `data/`: settings, comparisons, readings |
 
-**Semantic model.** Words are embedded with `multilingual-e5-small` (384-dim,
-multilingual) — this model _is_ the coordinate system: a word's vector depends
-only on the word + the model, so it's computed once and frozen. Cross-lingual
-comes free (`cat` ≈ `gato` ≈ `猫`). Similar words aren't stored; `embed.similar()`
-queries the whole table live by cosine distance (`<=>`). Swapping `MODEL` means a
-new coordinate system — clear `embedding` and re-run `backfill()`.
+**Semantic model.** Each word is embedded together with its definition by
+`qwen3-embedding:8b-fp16`, shortened to 1024 dimensions. A vector depends only on
+the word, its definition and the model, so it's computed once and frozen. Similar
+words aren't stored; `embed.similar()` queries the whole table live by cosine
+distance (`<=>`). On this word list, 84% of the known synonyms land in a word's top 5,
+against 18% for the previous model (`multilingual-e5-small`, word only). After
+changing a definition or `LANG_EMBED_MODEL`, set `embedding_qwen` to NULL and re-run
+`python3 -m widget_srs.embed --backfill`. The old vectors are still in `embedding`.
+
+**Daily queue.** Overdue words come first, then up to 10 new words a day
+(`NEW_PER_DAY` in `review.py`), most recently added first.
 
 Two inbox files at the repo root feed the importers: `words.txt` (words you
 want to learn, one per line) and `paste.json` (where you drop a web model's
@@ -51,11 +64,52 @@ reply). Both are gitignored.
 
 1. Postgres running locally with a `lang` database and the `pgvector` extension.
 2. Create the tables: run each file in `schema/`.
-3. Install deps: `pip install psycopg pydantic anthropic sentence-transformers numpy scipy`
-4. Environment variables:
+3. Install deps: `pip install streamlit ollama psycopg pydantic numpy scipy`
+4. Install [Ollama](https://ollama.com) with the models `qwen3.8:27b` and `qwen3-embedding:8b-fp16`
+5. Environment variables:
    - `PSQL_USER`, `DB_PASSWORD` — database login (always)
-   - `ANTHROPIC_API_KEY` — only for API import (`add_words`)
-   - `LANG_LLM_MODEL` — optional, defaults to `claude-haiku-4-5`
+   - `LANG_LLM_MODEL`, `LANG_EMBED_MODEL` — optional, other Ollama models. A
+     `claude-…` text model uses the Claude API (`pip install anthropic`, `ANTHROPIC_API_KEY`)
+   - `LANG_DB` — optional, another database name (handy for testing)
+
+<br>
+<br>
+
+### The app
+
+```bash
+streamlit run app.py      # http://localhost:8510
+```
+
+- **今天** — what is due, a suggested order, review history, words you keep missing.
+- **複習** — reveal with Space, rate with 1–4, skip with S, hear it with P.
+- **填空** — see the definition and an example with the word blanked out, type the word.
+- **聽寫** — hear a word or a whole sentence and type it; sentences are checked word by word.
+- **易混字** — the closest words in your list, compared by Qwen, with a short quiz.
+- **短文** — Qwen writes a short text using words that are due, with translation,
+  audio and three questions.
+- **Writing practice** — write with a group of related words; the local Qwen grades it.
+  看批改 prompt shows exactly what is sent; the wording is `SYSTEM_GRADE` in `practice.py`.
+- **加字** — two steps, one button each: Qwen writes the cards (edit and save them
+  under 卡片結果), then the embedding model computes vectors for the saved words
+  (under 向量結果, with each word's nearest neighbours). Unsaved cards are kept in
+  `drafts.json`.
+- **字庫** — search, edit and delete saved words. Changing a word or its definition
+  clears its vector; run 計算向量 afterwards.
+- **等待動畫** — preview the seven waiting animations and pick one.
+
+填空, 聽寫 and 短文 count into `learning_t` (`writing_count`, `listening_count`,
+`reading_count`, and `failure_count` for misses). A miss in 填空 or 聽寫 also moves the
+next review up to tomorrow, unless it is due sooner. The FSRS difficulty and stability
+only change in 複習. Words you have not reviewed yet are not counted.
+
+The two models take about 20 GB each once loaded, so only one stays in memory:
+starting a step unloads the other step's model, and 釋放模型 unloads one by hand.
+Ollama also drops a model after 5 idle minutes. The lights at the bottom left show
+what is loaded, checked every 15 seconds; the check only reads Ollama's list and
+never loads a model.
+
+Everything below is the command-line version of the same thing.
 
 <br>
 <br>
@@ -65,10 +119,10 @@ reply). Both are gitignored.
 Put new words in `words.txt`, one per line, then either:
 
 ```bash
-python3 -m widget_srs.add_words          # via Claude API (automatic)
+python3 -m widget_srs.add_words          # via the local model (automatic)
 ```
 
-or, for $0 using your web subscription: (`this is the approach i choose`)
+or, using your web subscription:
 
 ```bash
 python3 -m widget_srs.paste_import --prompt   # prints a prompt to paste into the web model

@@ -1,6 +1,7 @@
 """DB glue for the FSRS scheduler (widget_srs/fsrs.py).
 
-  due_cards(conn)              -> what to review today (new + overdue)
+  due_cards(conn)              -> what to review today (overdue first, then a few new)
+  preview(conn, id)            -> days until next review for each rating
   apply_review(conn, id, r)    -> run FSRS, update learning_t, log to review_log_t
   train(conn)                  -> fit weights on review_log_t, save weights.json
 
@@ -16,13 +17,14 @@ import psycopg
 from . import fsrs
 
 WEIGHTS_PATH = os.path.join(os.path.dirname(__file__), "weights.json")
+NEW_PER_DAY = 10  # 每天最多新學幾個字，避免新字把到期的字擠掉
 
 
 def get_conn():
     return psycopg.connect(
         host="127.0.0.1",
         port=5432,
-        dbname="lang",
+        dbname=os.environ.get("LANG_DB", "lang"),
         user=os.environ.get("PSQL_USER", ""),
         password=os.environ.get("DB_PASSWORD", ""),
     )
@@ -35,21 +37,72 @@ def load_weights():
     return fsrs.DEFAULT_W
 
 
-def due_cards(conn, lang=None, limit=50):
-    """Words to review now: never-reviewed (no learning_t row) or past due."""
-    sql = """
-        SELECT v.id, v.word, v.lang, l.next_review_date, l.stability
-        FROM voc_t v
-        LEFT JOIN learning_t l ON l.word_id = v.id
-        WHERE (l.next_review_date IS NULL OR l.next_review_date <= CURRENT_DATE)
-        {lang}
-        ORDER BY l.next_review_date NULLS FIRST
-        LIMIT %s
-    """.format(lang="AND v.lang = %s" if lang else "")
-    params = [lang, limit] if lang else [limit]
+def new_quota(conn, new_per_day=NEW_PER_DAY):
+    """How many never-reviewed words may still be introduced today."""
     with conn.cursor() as cur:
-        cur.execute(sql, params)
-        return cur.fetchall()
+        cur.execute(
+            """SELECT count(*) FROM (
+                 SELECT 1 FROM review_log_t GROUP BY word_id
+                 HAVING min(reviewed_at)::date = CURRENT_DATE) t"""
+        )
+        return max(0, new_per_day - cur.fetchone()[0])
+
+
+def due_cards(conn, lang=None, limit=50, new_per_day=NEW_PER_DAY):
+    """Words to review now: past due first (oldest date first), then up to
+    today's remaining quota of new words (most recently added first)."""
+    lang_sql = "AND v.lang = %s" if lang else ""
+    lang_arg = [lang] if lang else []
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""SELECT v.id, v.word, v.lang, l.next_review_date, l.stability
+                FROM voc_t v JOIN learning_t l ON l.word_id = v.id
+                WHERE l.next_review_date <= CURRENT_DATE {lang_sql}
+                ORDER BY l.next_review_date, v.id
+                LIMIT %s""",
+            [*lang_arg, limit],
+        )
+        cards = cur.fetchall()
+        room = min(limit - len(cards), new_quota(conn, new_per_day))
+        if room > 0:
+            cur.execute(
+                f"""SELECT v.id, v.word, v.lang, NULL::date, NULL::real
+                    FROM voc_t v LEFT JOIN learning_t l ON l.word_id = v.id
+                    WHERE l.word_id IS NULL {lang_sql}
+                    ORDER BY v.created_at DESC, v.id
+                    LIMIT %s""",
+                [*lang_arg, room],
+            )
+            cards += cur.fetchall()
+    return cards
+
+
+def _load_card(cur, word_id, now):
+    """-> (card dict for fsrs.review, elapsed days, stability before)."""
+    cur.execute(
+        "SELECT difficulty, stability, state, last_review_at FROM learning_t WHERE word_id = %s",
+        (word_id,),
+    )
+    row = cur.fetchone()
+    if row and row[1]:
+        d0, s0, state0, last = row
+        elapsed = max(0, (now - last).days) if last else 0
+        return {"difficulty": d0, "stability": s0, "state": state0}, elapsed, s0
+    return {}, 0, None
+
+
+def preview(conn, word_id, request_retention=0.9, now=None):
+    """{rating: days until next review}, without writing anything."""
+    now = now or datetime.now(timezone.utc)
+    w = load_weights()
+    with conn.cursor() as cur:
+        card, elapsed, _ = _load_card(cur, word_id, now)
+    return {
+        r: fsrs.review(card, r, elapsed, w=w, request_retention=request_retention)[
+            "interval"
+        ]
+        for r in (1, 2, 3, 4)
+    }
 
 
 def apply_review(conn, word_id, rating, request_retention=0.9, now=None):
@@ -57,19 +110,7 @@ def apply_review(conn, word_id, rating, request_retention=0.9, now=None):
     now = now or datetime.now(timezone.utc)
     w = load_weights()
     with conn.cursor() as cur:
-        cur.execute(
-            "SELECT difficulty, stability, state, last_review_at FROM learning_t WHERE word_id = %s",
-            (word_id,),
-        )
-        row = cur.fetchone()
-        if row and row[1]:
-            d0, s0, state0, last = row
-            elapsed = max(0, (now - last).days) if last else 0
-            card = {"difficulty": d0, "stability": s0, "state": state0}
-        else:
-            elapsed, s0 = 0, None
-            card = {}
-
+        card, elapsed, s0 = _load_card(cur, word_id, now)
         out = fsrs.review(
             card, rating, elapsed, w=w, request_retention=request_retention
         )

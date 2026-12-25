@@ -210,3 +210,10 @@ __marimo__/
 *.csv
 # trained artifact (not code)
 widget_srs/weights.json
+# unsaved cards waiting for review in the UI
+drafts.json
+drafts.json.tmp
+# UI settings, generated readings and comparisons
+data/
+# local database dumps
+backups/

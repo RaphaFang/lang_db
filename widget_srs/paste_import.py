@@ -17,18 +17,19 @@ import re
 import json
 
 from pydantic import ValidationError
-from . import add_words, review
+from . import add_words, embed, review
 
 PASTE_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "paste.json")
 
 JSON_SPEC = """
 
 輸出格式（很重要）：只輸出一個 JSON 陣列，不要任何解釋文字、不要 markdown。
-每個元素的 key 必須完全是：word, pronunciation, definition, daily_sentence, academic_sentence。
+每個元素的 key 必須完全是：word, pronunciation, definition, daily_sentence, academic_sentence, synonyms, antonyms。
 範例：
 [
   {"word": "disregard", "pronunciation": "/ˌdɪsrɪˈɡɑːd/", "definition": "…繁體中文解釋…",
-   "daily_sentence": "…", "academic_sentence": "…"}
+   "daily_sentence": "…", "academic_sentence": "…",
+   "synonyms": ["ignore", "overlook"], "antonyms": ["heed"]}
 ]
 
 單字清單："""
@@ -90,6 +91,7 @@ def main():
         return
 
     inserted = add_words.insert(conn, new)
+    embed.backfill(conn)
     conn.close()
     print(f"✓ 寫入 voc_t {inserted} 筆。")
     if not errors:  # ponytail: only drain both inboxes on a fully clean paste

@@ -16,12 +16,15 @@ import sys
 
 from . import review
 
-SYSTEM_GRADE = """你是英文寫作老師，學生正在練習指定的一批英文單字。針對學生的寫作：
-1. 逐字檢查每個「目標單字」是否用對（語意、搭配、詞性）；用錯就指出並改正。
-2. 修文法與不自然處，給出更道地的英文版本。
-3. 沒用到的目標單字要點名。
-4. 給整體分數（1-10）與一句總評。
-用繁體中文講解，改寫與例句用英文。"""
+SYSTEM_GRADE = """你是英文寫作老師，請檢查學生的寫作。用繁體中文講解，改寫的句子用英文。
+
+依序輸出這四個部分：
+1. **修正後全文**：改掉所有錯誤，盡量保留學生原本的句子與意思。
+2. **錯誤說明**：逐項列出「原文 → 修正」和一句原因，涵蓋拼字、文法（時態、單複數、冠詞、介系詞）、用字與搭配、標點。沒有錯就寫「沒有錯誤」。
+3. **目標單字**：每個字標明「用對」「用錯」或「沒用到」；用錯的說明原因。
+4. **總評**：分數（1-10），加一句最該先改進的地方。
+
+只指出真的有問題的地方，不要為了挑錯而改；文法正確、只是可以更自然的，標明「建議」。直接從第一部分開始，不要寒暄，也不要替沒用到的單字造例句。"""
 
 MODES = {
     "s": "每個目標單字各造一句獨立的句子",
@@ -32,28 +35,28 @@ MODES = {
 def pick_cluster(conn, n=10, lang=None):
     """種子字（優先今天要複習的，否則隨機）+ embedding 最近的 n-1 個。
     回傳 [(id, word, definition), ...]，種子在第一個。"""
-    due = review.due_cards(conn, lang=lang, limit=1)
-    if due:
-        seed_id = due[0][0]
-    else:
-        with conn.cursor() as cur:
-            q = "SELECT id FROM voc_t WHERE embedding IS NOT NULL"
-            q += " AND lang=%s" if lang else ""
-            q += " ORDER BY random() LIMIT 1"
-            cur.execute(q, (lang,) if lang else ())
-            r = cur.fetchone()
-        if not r:
-            return []
-        seed_id = r[0]
+    due = [c[0] for c in review.due_cards(conn, lang=lang)]
+    with conn.cursor() as cur:
+        # 今天要複習的字優先，其次隨機；沒有向量的字找不到鄰居，不能當種子
+        cur.execute(
+            """SELECT id FROM voc_t
+               WHERE embedding_qwen IS NOT NULL AND (%s::text IS NULL OR lang = %s)
+               ORDER BY id = ANY(%s) DESC, random() LIMIT 1""",
+            (lang, lang, due),
+        )
+        r = cur.fetchone()
+    if not r:
+        return []
+    seed_id = r[0]
 
     # 同 embed.similar 的 <=> 查法，但這裡要 id（好抓解釋）且要含種子本身
     with conn.cursor() as cur:
         cur.execute(
-            """SELECT id FROM voc_t
-               WHERE id != %s AND embedding IS NOT NULL
-               ORDER BY embedding <=> (SELECT embedding FROM voc_t WHERE id = %s)
+            """SELECT v.id FROM voc_t v, voc_t me
+               WHERE me.id = %s AND v.id != me.id AND v.embedding_qwen IS NOT NULL
+               ORDER BY v.embedding_qwen <=> me.embedding_qwen
                LIMIT %s""",
-            (seed_id, seed_id, n - 1),
+            (seed_id, n - 1),
         )
         ids = [seed_id] + [r[0] for r in cur.fetchall()]
         cur.execute("SELECT id, word, definition FROM voc_t WHERE id = ANY(%s)", (ids,))

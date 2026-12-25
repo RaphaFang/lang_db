@@ -1,10 +1,10 @@
-"""補齊還沒標註近義／反義詞的舊字。
+"""Fill in synonyms and antonyms for older words that have none.
 
-  python3 -m widget_srs.fill_relations --try 8   # 只印出結果，不寫入
-  python3 -m widget_srs.fill_relations           # 補完全部，每批存一次，中斷可重跑
+  python3 -m widget_srs.fill_relations --try 8   # print results only, write nothing
+  python3 -m widget_srs.fill_relations           # do all; saved per batch, safe to rerun
 
-只處理 relations 裡沒有 synonyms 欄位的字。模型判斷「沒有」時會存成空陣列，
-所以重跑不會再問一次，也不會覆蓋已經有的內容。
+Only touches words whose relations have no synonyms key. "None" is stored as an empty
+list, so a rerun does not ask again and never overwrites existing content.
 """
 
 import json
@@ -16,17 +16,17 @@ from . import llm, review
 
 BATCH = 8
 
-SYSTEM = """你是英文詞彙專家。使用者給你一批英文單字或片語，附上中文解釋。
-請依照解釋裡的那個語意，為每一個標註：
-- synonyms：2~4 個意思相近的英文詞或片語；沒有合適的就給空陣列
-- antonyms：意思真正相反的英文詞，最多 3 個；沒有明確的反義詞就給空陣列，不要硬湊
+SYSTEM = """You are an expert in English vocabulary. The user gives you English words or phrases with a Chinese definition.
+For each one, using the meaning given in the definition, list:
+- synonyms: 2-4 English words or phrases with a similar meaning; an empty list if none fit
+- antonyms: up to 3 English words that truly mean the opposite; an empty list if there is no clear antonym, do not force one
 
-規則：
-- 只列真正存在、拼字正確的英文詞，純詞，不要解釋，不要中文
-- 不要列出單字本身或它的詞形變化
-- 詞性要和原字一致
-- word 欄位照抄輸入的原字，即使它拼錯
-- 依輸入順序輸出，數量與輸入完全相同"""
+Rules:
+- Only real, correctly spelled English words. Words only, no explanations, no Chinese.
+- Do not list the word itself or its inflected forms.
+- Match the part of speech of the original word.
+- Copy the input into the "word" field exactly, even if it is misspelled.
+- Keep the input order and return exactly as many items as the input."""
 
 
 class Item(BaseModel):
@@ -40,7 +40,7 @@ class Items(BaseModel):
 
 
 def clean(word, words, limit):
-    """去掉空白、重複、原字本身和含中文的項目。"""
+    """Drop blanks, duplicates, the word itself and anything with Chinese in it."""
     out = []
     for w in (w.strip() for w in words):
         if w and w.isascii() and w.lower() != word.lower() and w not in out:
@@ -50,17 +50,17 @@ def clean(word, words, limit):
 
 def ask(rows):
     """[(id, word, definition), ...] -> [(id, word, {"synonyms", "antonyms"}), ...]"""
-    prompt = "\n".join(f"{i}. {w}：{d}" for i, (_, w, d) in enumerate(rows, 1))
+    prompt = "\n".join(f"{i}. {w}: {d}" for i, (_, w, d) in enumerate(rows, 1))
     items = llm.structured(SYSTEM, prompt, Items).items
     got, want = [x.word.strip().lower() for x in items], [r[1].lower() for r in rows]
     if got != want:
-        raise ValueError(f"模型回的字對不上：{got} != {want}")
+        raise ValueError(f"The model returned different words: {got} != {want}")
     return [
         (
             wid,
             word,
             {
-                # 模型偶爾把同一個詞放兩邊，當反義詞的比較可信
+                # the model sometimes lists a word on both sides; the antonym is more reliable
                 "synonyms": clean(
                     word, [s for s in x.synonyms if s not in x.antonyms], 4
                 ),
@@ -72,14 +72,14 @@ def ask(rows):
 
 
 def ask_safely(rows):
-    """整批失敗就拆成一個一個問；單字也失敗就跳過，留給下次重跑。"""
+    """If a batch fails, ask word by word; skip a word that still fails, for the next run."""
     try:
         return ask(rows)
     except ConnectionError:
-        raise  # Ollama 沒開，繼續問也沒用
+        raise  # Ollama is off, no point in going on
     except Exception as e:
         if len(rows) == 1:
-            print(f"  跳過 {rows[0][1]}：{str(e).splitlines()[0]}", flush=True)
+            print(f"  Skipped {rows[0][1]}: {str(e).splitlines()[0]}", flush=True)
             return []
         return [r for row in rows for r in ask_safely([row])]
 
@@ -98,7 +98,7 @@ def main(limit=None, dry_run=False):
             for wid, word, rel in ask_safely(rows[i : i + BATCH]):
                 if dry_run:
                     print(
-                        f"{word}\n   近義 {rel['synonyms']}\n   反義 {rel['antonyms']}"
+                        f"{word}\n   synonyms {rel['synonyms']}\n   antonyms {rel['antonyms']}"
                     )
                     continue
                 done += conn.execute(
@@ -109,7 +109,7 @@ def main(limit=None, dry_run=False):
             conn.commit()
             print(f"  {min(i + BATCH, len(rows))}/{len(rows)}", flush=True)
     if not dry_run:
-        print(f"✓ 補了 {done} 個字，{len(rows) - done} 個沒補到。")
+        print(f"✓ Filled in {done} words, {len(rows) - done} left.")
 
 
 def _selfcheck():

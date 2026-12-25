@@ -86,7 +86,7 @@ def generate(words):
 
 
 def insert(conn, cards):
-    """只寫卡片，不算向量（embedding_qwen 留 NULL）；之後由 embed.backfill() 補。"""
+    """Write cards only; embedding_qwen stays NULL until embed.backfill() fills it."""
     rows = [
         (
             c.word.lower(),
@@ -112,26 +112,26 @@ def insert(conn, cards):
 def main():
     words = read_words()
     if not words:
-        print(f"words.txt 是空的（{WORDS_FILE}）。丟幾個生字進去再跑。")
+        print(f"words.txt is empty ({WORDS_FILE}). Add a few words and run again.")
         return
 
     conn = review.get_conn()
     known = existing_words(conn, words)
     todo = [w for w in words if w.lower() not in known]
     if known:
-        print(f"跳過 {len(known)} 個已在 voc_t 的字。")
+        print(f"Skipped {len(known)} words already in voc_t.")
     if not todo:
-        print("沒有新字要處理。清空 words.txt。")
+        print("No new words. Clearing words.txt.")
         open(WORDS_FILE, "w").close()
         conn.close()
         return
 
-    print(f"用 {llm.MODEL} 為 {len(todo)} 個新字產生卡片…")
+    print(f"Writing cards for {len(todo)} new words with {llm.MODEL}…")
     cards = generate(todo)
     if len(cards) != len(todo):
         print(
-            f"⚠️ 模型回了 {len(cards)} 張卡片，但輸入 {len(todo)} 個字，數量對不上。"
-            f"沒有寫入，words.txt 保留原樣，請重跑。"
+            f"⚠️ The model returned {len(cards)} cards for {len(todo)} words. "
+            f"Nothing was saved and words.txt is unchanged. Please run again."
         )
         conn.close()
         return
@@ -142,7 +142,7 @@ def main():
     # ponytail: all-or-nothing — full batch succeeded, so the inbox is drained.
     open(WORDS_FILE, "w").close()
     print(
-        f"✓ 寫入 voc_t {inserted} 筆（{len(cards) - inserted} 筆撞到既有字被 skip）。words.txt 已清空。"
+        f"✓ Saved {inserted} words to voc_t ({len(cards) - inserted} skipped as duplicates). words.txt is now empty."
     )
 
 

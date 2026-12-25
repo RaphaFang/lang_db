@@ -1,35 +1,35 @@
-"""Qwen 語意向量：voc_t 的「單字＋定義」轉成向量 + 相似詞現查。
+"""Qwen semantic vectors: "word + definition" in voc_t -> vector, plus live similarity search.
 
-核心觀念：一個字的向量只取決於「單字 + 定義 + 模型」，跟表裡有沒有別的字無關。
-所以算一次就固定，不會因為新增別的字而要重算。要重算的情況只有兩種：
-改了定義，或換掉 MODEL（等於換座標系）—— 把 embedding_qwen 清成 NULL 再跑 backfill()。
-相似詞不預存，用 similar() 對當下整張表現查，永遠最新。
+A vector depends only on the word, its definition and the model, never on other rows, so it
+is computed once. It needs recomputing only when the definition or MODEL changes (a new
+model is a new coordinate system): set embedding_qwen to NULL and run backfill().
+Similar words are not stored; similar() queries the whole table live, so it is always current.
 
-  python3 -m widget_srs.embed --backfill    # 補算所有還沒有向量的字
+  python3 -m widget_srs.embed --backfill    # compute every missing vector
 """
 
 import math
 import os
 
 MODEL = os.environ.get("LANG_EMBED_MODEL", "qwen3-embedding:8b-fp16")
-DIM = 1024  # 模型原生 4096 維；Qwen3 支援截短，1024 維才能用 pgvector 的索引
+DIM = 1024  # native size is 4096; Qwen3 can be shortened, and pgvector indexes need <= 2000
 BATCH = 20
 
 
 def _text(word, definition) -> str:
-    """加上定義才準：只給單字時，模型常被拼字相似度帶偏。"""
+    """The definition matters: with the word alone, the model leans on similar spelling."""
     return f"{word}: {definition}" if definition else word
 
 
 def _shorten(vec) -> list[float]:
-    """截到 DIM 維，再重新正規化成單位長度。"""
+    """Cut to DIM dimensions, then normalize back to unit length."""
     v = vec[:DIM]
     n = math.sqrt(sum(x * x for x in v))
     return [x / n for x in v]
 
 
 def embed_cards(cards) -> list[list[float]]:
-    """[(word, definition), ...] -> 每張卡一個 1024 維向量。"""
+    """[(word, definition), ...] -> one 1024-dimension vector per card."""
     import ollama
 
     resp = ollama.embed(model=MODEL, input=[_text(w, d) for w, d in cards])
@@ -57,7 +57,7 @@ def similar(conn, word_id, k=5):
 
 
 def missing(conn) -> list[tuple]:
-    """還沒有向量的字：[(id, word), ...]"""
+    """Words without a vector: [(id, word), ...]"""
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, word FROM voc_t WHERE embedding_qwen IS NULL ORDER BY created_at, word"
@@ -66,13 +66,13 @@ def missing(conn) -> list[tuple]:
 
 
 def backfill(conn, on_progress=None):
-    """補算還沒有向量的 row。每批各自 commit，中斷後重跑會從剩下的接著算。"""
+    """Compute missing vectors. Commits per batch, so a rerun continues where it stopped."""
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, word, definition FROM voc_t WHERE embedding_qwen IS NULL"
         )
         rows = cur.fetchall()
-    conn.commit()  # 算向量很久，先結束讀取的 transaction
+    conn.commit()  # embedding is slow; end the read transaction first
     for i in range(0, len(rows), BATCH):
         chunk = rows[i : i + BATCH]
         vecs = embed_cards([(w, d) for _, w, d in chunk])
@@ -88,7 +88,7 @@ def backfill(conn, on_progress=None):
 
 
 def _selfcheck():
-    # 純函式，不需模型/DB
+    # pure functions, no model or DB needed
     assert _vec_literal([0.5, -1.0, 2.0]) == "[0.5,-1.0,2.0]"
     assert _text("cat", "貓") == "cat: 貓" and _text("cat", None) == "cat"
     v = _shorten([3.0, 4.0] + [0.0] * 4094)
@@ -104,6 +104,6 @@ if __name__ == "__main__":
 
         with review.get_conn() as c:
             n = backfill(c, lambda a, b: print(f"  {a}/{b}", flush=True))
-        print(f"✓ 補算 {n} 個字的向量。")
+        print(f"✓ Computed vectors for {n} words.")
     else:
         _selfcheck()

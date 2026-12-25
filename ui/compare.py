@@ -1,4 +1,4 @@
-"""易混字：字庫裡意思最接近的幾個字，由 Qwen 講差別並出選字題。"""
+"""Similar words: the closest words in the library, compared by Qwen, with a quiz."""
 
 import streamlit as st
 
@@ -35,14 +35,14 @@ def _picker():
     done = {tuple(sorted(e["group"])) for e in store.load("comparisons", [])}
     fresh = [g for g in groups() if tuple(sorted(g)) not in done]
     if fresh:
-        st.caption("字庫裡最容易搞混的組合，點一組開始：")
+        st.caption("The sets that are easiest to mix up. Pick one to start:")
         with st.container(horizontal=True):
             for g in fresh[:6]:
                 st.button(" / ".join(g), on_click=generate, args=(g,))
-    with st.expander("自己挑字"):
-        mine = st.multiselect("2 到 4 個字", all_words(), max_selections=4)
+    with st.expander("Choose your own words"):
+        mine = st.multiselect("2 to 4 words", all_words(), max_selections=4)
         st.button(
-            "比較這幾個字",
+            "Compare these words",
             disabled=len(mine) < 2,
             on_click=generate,
             args=(mine,),
@@ -55,13 +55,13 @@ def _show(entry):
     st.write(md(entry["summary"]))
     for w in entry["words"]:
         with st.container(border=True):
-            st.markdown(f"**{md(w['word'])}**　{md(w['core'])}")
+            st.markdown(f"**{md(w['word'])}** — {md(w['core'])}")
             st.caption(md(w["usage"]))
             st.markdown(f"_{md(w['example'])}_")
 
     if not entry["questions"]:
         return
-    st.subheader("選字測驗", anchor=False)
+    st.subheader("Quiz", anchor=False)
     with st.form(f"quiz-{i}"):
         picks = [
             st.radio(
@@ -73,21 +73,21 @@ def _show(entry):
             )
             for n, q in enumerate(entry["questions"], 1)
         ]
-        sent = st.form_submit_button("對答案", type="primary")
+        sent = st.form_submit_button("Check answers", type="primary")
     if sent:
         right = 0
         for n, (q, pick) in enumerate(zip(entry["questions"], picks, strict=True), 1):
             ok = pick == q["answer"]
             right += ok
             mark = ":green[:material/check:]" if ok else ":red[:material/close:]"
-            st.markdown(f"{mark} {n}. **{md(q['answer'])}**　{md(q['reason'])}")
-        st.write(f"答對 {right} / {len(picks)}。")
+            st.markdown(f"{mark} {n}. **{md(q['answer'])}** — {md(q['reason'])}")
+        st.write(f"{right} of {len(picks)} correct.")
 
 
 def page():
-    st.title("易混字")
-    st.caption(f"由 {llm.MODEL} 講解")
-    new = waiting.wait("compare", "正在比較這幾個字，大約一分鐘", "A / B")
+    st.title("Similar words")
+    st.caption(f"Explained by {llm.MODEL}")
+    new = waiting.wait("compare", "Comparing the words, about a minute", "A / B")
     if new:
         st.session_state["compare-pick"] = new
     if not waiting.busy("compare"):
@@ -100,7 +100,7 @@ def page():
         st.session_state["compare-pick"] = next(iter(entries))
     st.divider()
     pick = st.selectbox(
-        "已經比較過的",
+        "Compared so far",
         list(entries),
         format_func=lambda k: " / ".join(entries[k]["group"]),
         key="compare-pick",

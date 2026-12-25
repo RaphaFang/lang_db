@@ -1,4 +1,4 @@
-"""用 macOS 內建的 say 念英文，不用網路也不佔模型記憶體。"""
+"""English audio from the macOS `say` command: no network, no model memory."""
 
 import os
 import shutil
@@ -13,7 +13,7 @@ def available():
 
 
 def speak(text, slow=False) -> bytes:
-    """WAV 檔內容。文字走 stdin，開頭是 - 也不會被當成參數。"""
+    """WAV bytes. Text goes through stdin, so a leading "-" is not read as an option."""
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "a.wav")
         subprocess.run(

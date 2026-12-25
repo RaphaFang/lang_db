@@ -1,4 +1,4 @@
-"""字庫：搜尋、修改、刪除已經存進去的字。"""
+"""Library: search, edit and delete saved words."""
 
 import json
 
@@ -7,14 +7,14 @@ import psycopg
 import streamlit as st
 
 from ui.drills import play
-from ui.waiting import md
+from ui.waiting import count, md
 from widget_srs import embed, review, speech
 
 FILTERS = {
-    "全部": "TRUE",
-    "還沒學": "l.word_id IS NULL",
-    "學過": "l.word_id IS NOT NULL",
-    "到期": "l.next_review_date <= CURRENT_DATE",
+    "All": "TRUE",
+    "Not learned": "l.word_id IS NULL",
+    "Learned": "l.word_id IS NOT NULL",
+    "Due": "l.next_review_date <= CURRENT_DATE",
 }
 
 
@@ -38,7 +38,8 @@ def search(conn, text, which):
 
 
 def update(conn, word_id, f):
-    """存回去；單字或解釋改了，舊向量就不準，清掉等「計算向量」重算。"""
+    """Save. A changed word or definition makes the vector stale, so clear it until
+    Compute vectors runs again."""
     with conn.cursor() as cur:
         cur.execute(
             """UPDATE voc_t SET
@@ -59,7 +60,7 @@ def update(conn, word_id, f):
 def _save(word_id):
     get = lambda k: st.session_state[f"lib-{word_id}-{k}"].strip()  # noqa: E731
     if not get("word"):
-        st.toast("單字不能空白。", icon=":material/error:")
+        st.toast("The word cannot be empty.", icon=":material/error:")
         return
     fields = {
         "word": get("word"),
@@ -76,10 +77,14 @@ def _save(word_id):
         with review.get_conn() as conn:
             cleared = update(conn, word_id, fields)
     except psycopg.errors.UniqueViolation:
-        st.toast(f"「{fields['word']}」已經在字庫裡。", icon=":material/error:")
+        st.toast(
+            f"“{fields['word']}” is already in the library.", icon=":material/error:"
+        )
         return
     st.toast(
-        "已儲存。到「加字」按「計算向量」更新它的向量。" if cleared else "已儲存。",
+        "Saved. Press Compute vectors in Add words to update its vector."
+        if cleared
+        else "Saved.",
         icon=":material/check:",
     )
 
@@ -87,9 +92,10 @@ def _save(word_id):
 def _delete(word_id, word):
     with review.get_conn() as conn, conn.cursor() as cur:
         cur.execute("DELETE FROM voc_t WHERE id = %s", (word_id,))
-    # 換一個 key 讓表格取消選取，不然會自動選到下一個字，連點就誤刪
+    # a new key clears the selection; otherwise the next word gets selected and a
+    # double click would delete it too
     st.session_state.lib_round = st.session_state.get("lib_round", 0) + 1
-    st.toast(f"已刪除「{word}」")
+    st.toast(f"Deleted “{word}”")
 
 
 def _editor(conn, word_id):
@@ -107,47 +113,51 @@ def _editor(conn, word_id):
     st.subheader(md(word), anchor=False)
     near = [w for w, _ in embed.similar(conn, word_id)]
     if near:
-        st.caption("語意相近：" + "、".join(md(w) for w in near))
-    if speech.available() and st.button("聽發音", icon=":material/volume_up:"):
+        st.caption("Similar: " + ", ".join(md(w) for w in near))
+    if speech.available() and st.button("Listen", icon=":material/volume_up:"):
         play(word)
     with st.form(f"lib-{word_id}", enter_to_submit=False):
         left, right = st.columns(2)
-        left.text_input("單字", word, key=key("word"))
-        right.text_input("音標", ipa or "", key=key("pronunciation"))
-        st.text_area("解釋", definition or "", key=key("definition"))
-        st.text_area("例句，一行一句", "\n".join(sentences or []), key=key("sentences"))
+        left.text_input("Word", word, key=key("word"))
+        right.text_input("Pronunciation", ipa or "", key=key("pronunciation"))
+        st.text_area("Definition", definition or "", key=key("definition"))
+        st.text_area(
+            "Examples, one per line", "\n".join(sentences or []), key=key("sentences")
+        )
         left, right = st.columns(2)
         left.text_input(
-            "近義詞", ", ".join(relations.get("synonyms") or []), key=key("synonyms")
+            "Synonyms", ", ".join(relations.get("synonyms") or []), key=key("synonyms")
         )
         right.text_input(
-            "反義詞", ", ".join(relations.get("antonyms") or []), key=key("antonyms")
+            "Antonyms", ", ".join(relations.get("antonyms") or []), key=key("antonyms")
         )
-        st.form_submit_button("儲存", type="primary", on_click=_save, args=(word_id,))
-    with st.popover("刪除這個字"):
-        history = f"和 {reviews} 筆複習紀錄" if reviews else ""
-        st.write(f"會永久刪除「{md(word)}」{history}，不能復原。")
-        st.button("確定刪除", on_click=_delete, args=(word_id, word))
+        st.form_submit_button("Save", type="primary", on_click=_save, args=(word_id,))
+    with st.popover("Delete this word"):
+        history = f" and {count(reviews, 'review record')}" if reviews else ""
+        st.write(
+            f"This permanently deletes “{md(word)}”{history}. It cannot be undone."
+        )
+        st.button("Delete", on_click=_delete, args=(word_id, word))
 
 
 def page():
-    st.title("字庫")
+    st.title("Library")
     with st.container(horizontal=True, vertical_alignment="bottom"):
-        text = st.text_input("搜尋單字或解釋", placeholder="例如 confine 或 限制")
+        text = st.text_input("Search words or definitions", placeholder="e.g. confine")
         which = st.segmented_control(
-            "顯示", list(FILTERS), default="全部", required=True
+            "Show", list(FILTERS), default="All", required=True
         )
     with review.get_conn() as conn:
         rows = search(conn, text.strip(), which)
-        st.caption(f"{len(rows)} 個字，點左邊的方框可以修改。")
+        st.caption(f"{count(len(rows), 'word')}. Tick the box on the left to edit one.")
         if not rows:
             return
         table = pd.DataFrame(
             [
-                (w, d, "還沒學" if due is None else due.isoformat(), at)
+                (w, d, "Not learned" if due is None else due.isoformat(), at)
                 for _, w, d, due, at in rows
             ],
-            columns=["單字", "解釋", "下次複習", "加入日期"],
+            columns=["Word", "Definition", "Next review", "Added"],
         )
         picked = st.dataframe(
             table,
@@ -157,8 +167,8 @@ def page():
             on_select="rerun",
             selection_mode="single-row",
             column_config={
-                "單字": st.column_config.TextColumn(width="small"),
-                "解釋": st.column_config.TextColumn(width="large"),
+                "Word": st.column_config.TextColumn(width="small"),
+                "Definition": st.column_config.TextColumn(width="large"),
             },
         ).selection.rows
         if picked and picked[0] < len(rows):

@@ -1,4 +1,4 @@
-"""今天：現在該做什麼，以及這陣子學得怎麼樣。"""
+"""Today: what to do now and how the last weeks went."""
 
 from datetime import date, timedelta
 
@@ -6,7 +6,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from ui.waiting import md
+from ui.waiting import count, md
 from widget_srs import review
 
 
@@ -51,7 +51,7 @@ def load(conn):
 
 
 def streak(days, today):
-    """連續有複習的天數；今天還沒複習不算中斷。"""
+    """Days in a row with a review; not having reviewed yet today does not break it."""
     days = set(days)
     day = today if today in days else today - timedelta(days=1)
     n = 0
@@ -64,7 +64,7 @@ def bars(counts, days, unit):
     blue = "#257de0" if st.context.theme.type == "light" else "#338ced"
     data = pd.DataFrame(
         {
-            "日期": [f"{d.month}/{d.day}" for d in days],
+            "Date": [f"{d.month}/{d.day}" for d in days],
             unit: [counts.get(d, 0) for d in days],
         }
     )
@@ -72,16 +72,16 @@ def bars(counts, days, unit):
         alt.Chart(data, height=170)
         .mark_bar(size=18, cornerRadiusEnd=4, color=blue)
         .encode(
-            x=alt.X("日期", sort=None, title=None, axis=alt.Axis(labelAngle=0)),
+            x=alt.X("Date", sort=None, title=None, axis=alt.Axis(labelAngle=0)),
             y=alt.Y(unit, title=None, axis=alt.Axis(tickMinStep=1, tickCount=4)),
-            tooltip=["日期", unit],
+            tooltip=["Date", unit],
         )
     )
 
 
 def page(pages):
-    """pages：{名稱: st.Page}，用來放連結。"""
-    st.title("今天")
+    """pages: {title: st.Page}, for the links."""
+    st.title("Today")
     with review.get_conn() as conn:
         d = load(conn)
     today = date.today()
@@ -89,22 +89,22 @@ def page(pages):
     for col, (label, value) in zip(
         st.columns(4),
         (
-            ("到期", d["due"]),
-            ("今天可學的新字", d["new"]),
-            ("連續天數", streak([day for day, _ in d["log"]], today)),
-            ("學過", f"{d['learned']} / {d['total']}"),
+            ("Due", d["due"]),
+            ("New words today", d["new"]),
+            ("Day streak", streak([day for day, _ in d["log"]], today)),
+            ("Learned", f"{d['learned']} / {d['total']}"),
         ),
         strict=True,
     ):
         col.metric(label, value)
 
-    st.subheader("建議順序", anchor=False)
+    st.subheader("Suggested order", anchor=False)
     for name, why in (
-        ("複習", "先把到期的字想過一遍，這是排程的核心。"),
-        ("填空", "同一批字換個方向：看中文，自己拼出英文。"),
-        ("聽寫", "確認聽得出來，不只是看得懂。"),
-        ("短文", "在文章裡再遇到這些字一次。"),
-        ("Writing practice", "最後自己寫，讓 Qwen 批改。"),
+        ("Review", "Recall the due words first. The schedule is built on this."),
+        ("Fill in the blank", "The other direction: read the meaning, spell the word."),
+        ("Dictation", "Check that you know the word by ear too."),
+        ("Reading", "Meet the same words again in a text."),
+        ("Writing practice", "Finish by using them yourself. Qwen grades it."),
     ):
         with st.container(horizontal=True, vertical_alignment="center"):
             st.page_link(pages[name], width=190)
@@ -112,27 +112,29 @@ def page(pages):
 
     left, right = st.columns(2)
     with left:
-        st.subheader("過去 14 天複習次數", anchor=False)
+        st.subheader("Reviews, last 14 days", anchor=False)
         counts = pd.Series([day for day, _ in d["log"]]).value_counts().to_dict()
         past = [today - timedelta(days=n) for n in range(13, -1, -1)]
         if any(counts.get(day) for day in past):
-            bars(counts, past, "次數")
+            bars(counts, past, "Reviews")
         else:
-            st.caption("這 14 天還沒有複習紀錄。")
+            st.caption("No reviews in the last 14 days.")
     with right:
-        st.subheader("未來 14 天到期", anchor=False)
+        st.subheader("Due, next 14 days", anchor=False)
         future = [today + timedelta(days=n) for n in range(1, 15)]
         if any(d["ahead"].get(day) for day in future):
-            bars(d["ahead"], future, "字數")
+            bars(d["ahead"], future, "Words")
         else:
-            st.caption("目前沒有排在未來的字；複習之後就會出現。")
+            st.caption(
+                "Nothing is scheduled yet. Words appear here after you review them."
+            )
 
     if d["hard"]:
-        st.subheader("最常卡住的字", anchor=False)
+        st.subheader("Words you miss most", anchor=False)
         for word, definition, forgot, missed in d["hard"]:
-            notes = [f"複習忘記 {forgot} 次"] * bool(forgot)
-            notes += [f"練習答錯 {missed} 次"] * bool(missed)
-            with st.expander(f"**{md(word)}**　:gray[{'，'.join(notes)}]"):
+            notes = [f"forgotten {count(forgot, 'time')} in review"] * bool(forgot)
+            notes += [f"missed {count(missed, 'time')} in practice"] * bool(missed)
+            with st.expander(f"**{md(word)}** :gray[{', '.join(notes)}]"):
                 st.write(md(definition or ""))
 
 
@@ -140,7 +142,7 @@ if __name__ == "__main__":
     t = date(2026, 3, 10)
     ago = lambda n: t - timedelta(days=n)  # noqa: E731
     assert streak([], t) == 0
-    assert streak([ago(1), ago(2)], t) == 2  # 今天還沒做，不算斷
+    assert streak([ago(1), ago(2)], t) == 2  # nothing yet today does not break it
     assert streak([t, ago(1), ago(3)], t) == 2
     assert streak([ago(2)], t) == 0
     print("OK  today")

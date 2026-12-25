@@ -1,6 +1,6 @@
-"""單字介面的進入點：複習、加字、Writing practice 在這裡，其他頁在 ui/。
+"""Entry point of the app: Review, Add words and Writing practice; other pages are in ui/.
 
-啟動：streamlit run app.py
+Run: streamlit run app.py
 """
 
 import streamlit as st
@@ -20,7 +20,7 @@ def split_list(text):
     return [s.strip() for s in text.replace("、", ",").split(",") if s.strip()]
 
 
-# ---------------------------------------------------------------- 加字
+# ---------------------------------------------------------------- Add words
 
 
 def queue_words():
@@ -30,7 +30,7 @@ def queue_words():
     worker().submit([w for w in words if w.lower() not in known])
     st.session_state.new_words = ""
     if known:
-        st.toast("已經在字庫裡：" + "、".join(sorted(known)))
+        st.toast("Already in the library: " + ", ".join(sorted(known)))
 
 
 def save_draft(draft_id):
@@ -39,29 +39,32 @@ def save_draft(draft_id):
         for k in add_words.Card.model_fields
     }
     if not f["word"]:
-        st.toast("單字不能空白。", icon=":material/error:")
+        st.toast("The word cannot be empty.", icon=":material/error:")
         return
     f["synonyms"], f["antonyms"] = split_list(f["synonyms"]), split_list(f["antonyms"])
     with review.get_conn() as conn:
         inserted = add_words.insert(conn, [add_words.Card(**f)])
     if not inserted:
-        st.toast(f"「{f['word']}」已經在字庫裡，沒有存入。", icon=":material/error:")
+        st.toast(
+            f"“{f['word']}” is already in the library, so it was not saved.",
+            icon=":material/error:",
+        )
         return
     worker().remove(draft_id)
-    st.toast(f"已存入「{f['word']}」", icon=":material/check:")
+    st.toast(f"Saved “{f['word']}”", icon=":material/check:")
 
 
 def release_model(name):
     try:
         freed = models.release(name)
     except Exception as e:
-        st.toast(f"連不上 Ollama：{e}", icon=":material/error:")
+        st.toast(f"Cannot reach Ollama: {e}", icon=":material/error:")
         return
-    st.toast(f"已釋放 {name}" if freed else f"{name} 本來就不在記憶體裡")
+    st.toast(f"Released {name}" if freed else f"{name} was not in memory")
 
 
 def progress_mark():
-    """有卡片寫好、向量算完或失敗時會變。"""
+    """Changes when a card is written, vectors finish, or something fails."""
     w = worker()
     settled = sum(d["status"] in (jobs.READY, jobs.ERROR) for d in w.snapshot())
     return settled, w.writing(), w.embed_busy()
@@ -69,7 +72,7 @@ def progress_mark():
 
 def refresh_if_changed():
     if progress_mark() != st.session_state.mark:
-        st.rerun()  # 整頁重畫一次，把新結果放上來
+        st.rerun()  # redraw the whole page to show the new results
 
 
 def writing_status():
@@ -80,9 +83,9 @@ def writing_status():
     done = sum(d["status"] in (jobs.READY, jobs.ERROR) for d in drafts)
     now = next((d["input"] for d in drafts if d["status"] == jobs.WORKING), None)
     waiting.panel(
-        f"正在寫「{waiting.md(now)}」，第 {done + 1} / {len(drafts)} 個"
+        f"Writing “{waiting.md(now)}”, {done + 1} of {len(drafts)}"
         if now
-        else "準備中",
+        else "Getting ready",
         now or "…",
         "write",
     )
@@ -96,56 +99,64 @@ def embed_status():
     w = worker()
     if w.embedding:
         done, total = w.embedding
-        waiting.panel(f"計算中 {done} / {total or '…'}", "vector", "embed")
+        waiting.panel(f"Computing {done} / {total or '…'}", "vector", "embed")
         st.progress(done / total if total else 0.0)
     elif w.embed_wanted:
-        st.info("等卡片寫完就開始。", icon=":material/hourglass_top:")
+        st.info("Starts when the cards are written.", icon=":material/hourglass_top:")
 
 
 def live(draw, busy):
-    """忙的時候每 2 秒更新這一小塊，閒著就完全不更新。"""
+    """Refresh this part every 2 seconds while busy, never when idle."""
     st.fragment(draw, run_every=2 if busy else None)()
 
 
 def draft_editor(d):
     i, c = d["id"], d["card"]
-    with st.form(i, enter_to_submit=False):  # 中文輸入法選字也按 Enter，別誤存
+    with st.form(
+        i, enter_to_submit=False
+    ):  # Enter also picks a word in a Chinese input method; do not save on it
         if c["word"].lower() != d["input"].lower():
-            st.caption(f"你輸入的是「{d['input']}」，已更正拼字。")
+            st.caption(f"You typed “{d['input']}”; the spelling was corrected.")
         left, right = st.columns(2)
-        left.text_input("單字", c["word"], key=f"{i}-word")
-        right.text_input("音標", c["pronunciation"], key=f"{i}-pronunciation")
-        st.text_area("解釋", c["definition"], key=f"{i}-definition")
+        left.text_input("Word", c["word"], key=f"{i}-word")
+        right.text_input("Pronunciation", c["pronunciation"], key=f"{i}-pronunciation")
+        st.text_area("Definition", c["definition"], key=f"{i}-definition")
         st.text_area(
-            "日常例句", c["daily_sentence"], key=f"{i}-daily_sentence", height=68
+            "Everyday example",
+            c["daily_sentence"],
+            key=f"{i}-daily_sentence",
+            height=68,
         )
         st.text_area(
-            "學術例句", c["academic_sentence"], key=f"{i}-academic_sentence", height=68
+            "Academic example",
+            c["academic_sentence"],
+            key=f"{i}-academic_sentence",
+            height=68,
         )
         left, right = st.columns(2)
-        left.text_input("近義詞", ", ".join(c["synonyms"]), key=f"{i}-synonyms")
-        right.text_input("反義詞", ", ".join(c["antonyms"]), key=f"{i}-antonyms")
+        left.text_input("Synonyms", ", ".join(c["synonyms"]), key=f"{i}-synonyms")
+        right.text_input("Antonyms", ", ".join(c["antonyms"]), key=f"{i}-antonyms")
         with st.container(horizontal=True):
             st.form_submit_button(
-                "存入字庫", type="primary", on_click=save_draft, args=(i,)
+                "Save to library", type="primary", on_click=save_draft, args=(i,)
             )
-            st.form_submit_button("重新產生", on_click=worker().retry, args=(i,))
-            st.form_submit_button("捨棄", on_click=worker().remove, args=(i,))
+            st.form_submit_button("Write again", on_click=worker().retry, args=(i,))
+            st.form_submit_button("Discard", on_click=worker().remove, args=(i,))
 
 
 def write_step(busy):
-    st.subheader("1. 寫卡片", anchor=False)
+    st.subheader("1. Write cards", anchor=False)
     st.caption(llm.MODEL)
     st.text_area(
-        "想學的單字或片語，一行一個",
+        "Words or phrases to learn, one per line",
         key="new_words",
         placeholder="serendipity\nbite the bullet",
     )
     with st.container(horizontal=True):
-        st.button("產生卡片", type="primary", on_click=queue_words)
+        st.button("Write cards", type="primary", on_click=queue_words)
         if not llm.is_claude():
             st.button(
-                "釋放模型",
+                "Release model",
                 key="release-llm",
                 disabled=busy,
                 on_click=release_model,
@@ -155,23 +166,25 @@ def write_step(busy):
 
 
 def embed_step(busy, waiting):
-    st.subheader("2. 算向量", anchor=False)
+    st.subheader("2. Compute vectors", anchor=False)
     st.caption(embed.MODEL)
     if waiting:
-        names = "、".join(w for _, w in waiting[:10])
-        more = f" 等 {len(waiting)} 個字" if len(waiting) > 10 else ""
-        st.write(f"還沒有向量：{names}{more}")
+        names = ", ".join(w for _, w in waiting[:10])
+        more = f" and {len(waiting) - 10} more" if len(waiting) > 10 else ""
+        st.write(f"No vector yet: {names}{more}")
     else:
-        st.write("字庫裡的字都有向量了。存入新卡片後再來算。")
+        st.write(
+            "Every word in the library has a vector. Come back after saving new cards."
+        )
     with st.container(horizontal=True):
         st.button(
-            "計算向量",
+            "Compute vectors",
             type="primary",
             disabled=busy or not waiting,
             on_click=worker().request_embeddings,
         )
         st.button(
-            "釋放模型",
+            "Release model",
             key="release-embed",
             disabled=busy,
             on_click=release_model,
@@ -179,34 +192,40 @@ def embed_step(busy, waiting):
         )
     live(embed_status, busy)
     if worker().embed_error:
-        st.error(f"沒算完，可以再按一次「計算向量」：{worker().embed_error}")
+        st.error(
+            f"Not finished. Press Compute vectors to try again: {worker().embed_error}"
+        )
 
 
 def card_results():
     drafts = [d for d in worker().snapshot() if d["status"] in (jobs.READY, jobs.ERROR)]
     if not drafts:
-        st.caption("寫好的卡片會出現在這裡，改完再存入字庫。")
+        st.caption(
+            "Finished cards appear here. Edit them, then save them to the library."
+        )
     for d in drafts:
         if d["status"] == jobs.READY:
             draft_editor(d)
             continue
         i = d["id"]
-        st.error(f"「{d['input']}」產生失敗：{d['error']}")
+        st.error(f"Could not write “{d['input']}”: {d['error']}")
         with st.container(horizontal=True):
-            st.button("重試", key=f"retry-{i}", on_click=worker().retry, args=(i,))
-            st.button("捨棄", key=f"drop-{i}", on_click=worker().remove, args=(i,))
+            st.button("Try again", key=f"retry-{i}", on_click=worker().retry, args=(i,))
+            st.button("Discard", key=f"drop-{i}", on_click=worker().remove, args=(i,))
 
 
 def vector_results(conn):
     done = worker().embedded[:50]
     if not done:
-        st.caption("算好向量的字會列在這裡，旁邊是字庫裡意思最接近的 5 個字。")
+        st.caption(
+            "Words with new vectors are listed here, next to the 5 closest words in the library."
+        )
         return
     st.table(
         [
             {
-                "單字": word,
-                "最接近的字": "、".join(w for w, _ in embed.similar(conn, i)),
+                "Word": word,
+                "Closest words": ", ".join(w for w, _ in embed.similar(conn, i)),
             }
             for i, word in done
         ]
@@ -214,7 +233,7 @@ def vector_results(conn):
 
 
 def add_page():
-    st.title("加字")
+    st.title("Add words")
     st.session_state.mark = progress_mark()
     _, writing, embedding = st.session_state.mark
     with review.get_conn() as conn:
@@ -223,22 +242,22 @@ def add_page():
             write_step(writing)
         with right.container(border=True, height="stretch"):
             embed_step(embedding, embed.missing(conn))
-        cards, vectors = st.tabs(["卡片結果", "向量結果"])
+        cards, vectors = st.tabs(["Cards", "Vectors"])
         with cards:
             card_results()
         with vectors:
             vector_results(conn)
 
 
-# ---------------------------------------------------------------- 複習
+# ---------------------------------------------------------------- Review
 
-RATINGS = {1: "忘了", 2: "吃力", 3: "記得", 4: "很熟"}
+RATINGS = {1: "Again", 2: "Hard", 3: "Good", 4: "Easy"}
 
 
 def days(n):
     if n < 60:
-        return f"{n} 天"
-    return f"{n / 30:.0f} 個月" if n < 365 else f"{n / 365:.1f} 年"
+        return waiting.count(n, "day")
+    return f"{n / 30:.0f} months" if n < 365 else f"{n / 365:.1f} years"
 
 
 def start_review():
@@ -259,30 +278,32 @@ def reveal():
 
 def advance(word_id, rating=None):
     s = st.session_state.review
-    # 連按兩下時，第二下會帶著上一張卡的 id 進來，直接忽略
+    # a double click arrives again with the previous card's id; ignore it
     if s["pos"] >= len(s["ids"]) or s["ids"][s["pos"]] != word_id:
         return
     if rating:
         with review.get_conn() as conn:
             out = review.apply_review(conn, word_id, rating)
         s["done"] += 1
-        st.toast(f"{RATINGS[rating]}，{days(out['interval'])}後再複習")
+        st.toast(f"{RATINGS[rating]}. Next review in {days(out['interval'])}.")
     s["pos"] += 1
     s["shown"] = False
 
 
 def review_page():
-    st.title("複習")
+    st.title("Review")
     if "review" not in st.session_state:
         start_review()
     s = st.session_state.review
     total = len(s["ids"])
     if s["pos"] >= total:
         if total:
-            st.success(f"這一輪結束，複習了 {s['done']} 個字。")
+            st.success(
+                f"Round finished. You reviewed {waiting.count(s['done'], 'word')}."
+            )
         else:
-            st.info("今天沒有要複習的字了。")
-        st.button("重新整理", on_click=start_review)
+            st.info("Nothing left to review today.")
+        st.button("Refresh", on_click=start_review)
         return
 
     word_id = s["ids"][s["pos"]]
@@ -299,12 +320,12 @@ def review_page():
     st.progress(s["pos"] / total, f"{s['pos'] + 1} / {total}")
     with st.container(border=True):
         if word_id in s["new"]:
-            st.badge("新字")
+            st.badge("New")
         st.header(word, anchor=False)
         if ipa:
             st.caption(ipa)
         if speech.available() and st.button(
-            "聽發音", icon=":material/volume_up:", shortcut="P", key=f"say-{word_id}"
+            "Listen", icon=":material/volume_up:", shortcut="P", key=f"say-{word_id}"
         ):
             drills.play(word)
         if s["shown"]:
@@ -313,12 +334,12 @@ def review_page():
                 st.markdown(f"- {sentence}")
             relations = relations or {}
             for label, words in (
-                ("近義", relations.get("synonyms")),
-                ("反義", relations.get("antonyms")),
-                ("語意相近", [w for w, _ in near]),
+                ("Synonyms", relations.get("synonyms")),
+                ("Antonyms", relations.get("antonyms")),
+                ("Similar", [w for w, _ in near]),
             ):
                 if words:
-                    st.caption(f"{label}：{', '.join(words)}")
+                    st.caption(f"{label}: {', '.join(words)}")
 
     if s["shown"]:
         for col, (r, label) in zip(st.columns(4), RATINGS.items(), strict=True):
@@ -332,8 +353,8 @@ def review_page():
             )
     else:
         with st.container(horizontal=True):
-            st.button("看解釋", type="primary", shortcut="Space", on_click=reveal)
-            st.button("跳過", shortcut="S", on_click=advance, args=(word_id,))
+            st.button("Show answer", type="primary", shortcut="Space", on_click=reveal)
+            st.button("Skip", shortcut="S", on_click=advance, args=(word_id,))
 
 
 # ---------------------------------------------------------------- Writing practice
@@ -350,8 +371,8 @@ def new_cluster():
 
 def practice_page():
     st.title("Writing practice")
-    st.caption(f"由 {llm.MODEL} 批改")
-    # 換頁時 Streamlit 會清掉 widget 的值，所以另外留一份，回來時還原
+    st.caption(f"Graded by {llm.MODEL}")
+    # Streamlit drops widget values on a page change, so keep a copy and restore it
     keep = st.session_state
     keep.kept_size = keep.get("size") or keep.get("kept_size", 5)
     keep.kept_answer = keep.get("answer", keep.get("kept_answer", ""))
@@ -360,45 +381,50 @@ def practice_page():
         new_cluster()
 
     with st.container(horizontal=True, vertical_alignment="bottom"):
-        # 刻意不接 on_change：換組會清空寫作，只有按「換一組」才做
-        st.segmented_control("一組幾個字", [3, 5, 10], key="size", required=True)
-        st.button("換一組", on_click=new_cluster)
+        # no on_change on purpose: a new set clears the text, so only the button does it
+        st.segmented_control("Words per set", [3, 5, 10], key="size", required=True)
+        st.button("New set", on_click=new_cluster)
 
     cluster = st.session_state.cluster
     if not cluster:
-        st.info("字庫裡還沒有算好向量的字，先去加幾個字。")
+        st.info("No word in the library has a vector yet. Add a few words first.")
         return
     with st.container(border=True):
         for _, word, definition in cluster:
             st.markdown(f"**{word}**  \n{definition}")
 
     mode = st.radio(
-        "練習方式",
+        "Exercise",
         list(practice.MODES),
-        format_func={"s": "每個字造一句", "p": "全部寫成一段"}.get,
+        format_func={
+            "s": "One sentence per word",
+            "p": "One paragraph with all words",
+        }.get,
         horizontal=True,
     )
-    st.text_area("你的寫作（英文）", key="answer", height=180)
+    st.text_area("Your writing (English)", key="answer", height=180)
     answer = st.session_state.answer.strip()
     prompt = practice.build_grade_prompt(cluster, mode, answer)
     with st.container(horizontal=True):
-        grade = st.button("批改", type="primary")
-        with st.popover("看批改 prompt", width="content"):
-            st.caption("按「批改」時，會把下面這段完整送給模型。")
+        grade = st.button("Grade", type="primary")
+        with st.popover("Show grading prompt", width="content"):
+            st.caption("Grade sends exactly this text to the model.")
             st.code(prompt, language=None, wrap_lines=True, height=360)
     if grade:
         if not answer:
-            st.warning("先寫點東西再批改。")
+            st.warning("Write something first.")
             return
         st.session_state.feedback = None
-        st.subheader("批改")
+        st.subheader("Feedback")
         placeholder = st.empty()
         with placeholder.container():
-            waiting.panel("Qwen 正在讀你的句子", "reading", "grade", switch=False)
+            waiting.panel(
+                "Qwen is reading your writing", "reading", "grade", switch=False
+            )
 
         def reply():
             for text in llm.stream(prompt):
-                placeholder.empty()  # 第一個字出來就收起動畫
+                placeholder.empty()  # hide the animation once the first text arrives
                 yield text
 
         try:
@@ -406,14 +432,14 @@ def practice_page():
                 models.release(embed.MODEL)
             st.session_state.feedback = st.write_stream(reply())
         except Exception as e:
-            st.error(f"批改失敗，確認 Ollama 有在執行：{e}")
+            st.error(f"Grading failed. Check that Ollama is running: {e}")
         placeholder.empty()
     elif st.session_state.get("feedback"):
-        st.subheader("批改")
+        st.subheader("Feedback")
         st.markdown(st.session_state.feedback)
 
 
-# ---------------------------------------------------------------- 左下角的模型指示燈
+# ---------------------------------------------------------------- Model lights, bottom left
 
 
 @st.fragment(run_every=15)
@@ -421,11 +447,11 @@ def model_lights():
     try:
         now = models.loaded()
     except Exception:
-        st.caption(":red[●] 連不上 Ollama")
+        st.caption(":red[●] Cannot reach Ollama")
         return
     for name in (llm.MODEL, embed.MODEL):
         if name.startswith("claude"):
-            continue  # 走 API，不佔記憶體
+            continue  # uses the API, takes no local memory
         size = models.size_in(now, name)
         if size is None:
             st.caption(f":gray[○] {name}")
@@ -433,7 +459,7 @@ def model_lights():
             st.caption(f":green[●] {name} · {size / 1e9:.0f} GB")
 
 
-worker()  # 開程式就啟動背景工作，停在哪一頁都會繼續跑
+worker()  # start the background worker; it keeps running on every page
 
 
 def today_page():
@@ -445,22 +471,22 @@ def _page(run, title, icon, path, **kw):
 
 
 SECTIONS = {
-    "每天": [
-        _page(today_page, "今天", "today", "today", default=True),
-        _page(review_page, "複習", "school", "review"),
+    "Daily": [
+        _page(today_page, "Today", "today", "today", default=True),
+        _page(review_page, "Review", "school", "review"),
     ],
-    "練習": [
-        _page(drills.cloze_page, "填空", "keyboard", "cloze"),
-        _page(drills.dictation_page, "聽寫", "hearing", "dictation"),
-        _page(compare.page, "易混字", "compare_arrows", "compare"),
-        _page(reading.page, "短文", "article", "reading"),
+    "Practice": [
+        _page(drills.cloze_page, "Fill in the blank", "keyboard", "cloze"),
+        _page(drills.dictation_page, "Dictation", "hearing", "dictation"),
+        _page(compare.page, "Similar words", "compare_arrows", "compare"),
+        _page(reading.page, "Reading", "article", "reading"),
         _page(practice_page, "Writing practice", "edit", "practice"),
     ],
-    "單字": [
-        _page(add_page, "加字", "add", "add"),
-        _page(library.page, "字庫", "menu_book", "library"),
+    "Words": [
+        _page(add_page, "Add words", "add", "add"),
+        _page(library.page, "Library", "menu_book", "library"),
     ],
-    "設定": [_page(waiting.page, "等待動畫", "animation", "waiting")],
+    "Settings": [_page(waiting.page, "Waiting animation", "animation", "waiting")],
 }
 PAGES = {p.title: p for pages in SECTIONS.values() for p in pages}
 page = st.navigation(SECTIONS, expanded=True)

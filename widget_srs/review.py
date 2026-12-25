@@ -17,7 +17,7 @@ import psycopg
 from . import fsrs
 
 WEIGHTS_PATH = os.path.join(os.path.dirname(__file__), "weights.json")
-NEW_PER_DAY = 10  # 每天最多新學幾個字，避免新字把到期的字擠掉
+NEW_PER_DAY = 10  # max new words per day, so they do not crowd out due ones
 
 
 def get_conn():

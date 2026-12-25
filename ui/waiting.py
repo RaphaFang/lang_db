@@ -1,4 +1,4 @@
-"""等待畫面：七款純 CSS 動畫、預覽頁，以及背景工作的共用等待流程。"""
+"""Waiting screens: seven CSS animations, their preview page, and shared background jobs."""
 
 import html
 from concurrent.futures import ThreadPoolExecutor
@@ -115,7 +115,7 @@ def _letters(word, step):
 
 
 def _dots():
-    # 從中心往外一圈一圈亮
+    # light up in rings from the center
     return "".join(
         f'<i style="--d:{((x - 8) ** 2 + (2 * (y - 2)) ** 2) ** 0.5 * 0.11:.2f}s"></i>'
         for y in range(5)
@@ -123,10 +123,10 @@ def _dots():
     )
 
 
-# 代號: (名稱, CSS, 產生內容)
+# key: (name, CSS, function that builds the content)
 STYLES = {
     "flip": (
-        "翻卡片",
+        "Flip card",
         FLIP,
         lambda w: (
             f'<div class="card"><div class="side front">{html.escape(w)}</div>'
@@ -134,22 +134,22 @@ STYLES = {
         ),
     ),
     "orbit": (
-        "星軌",
+        "Orbit",
         ORBIT,
         lambda w: (
             '<div class="tilt"><div class="ring"></div><div class="ring"></div>'
             f'<div class="ring"></div></div><strong>{html.escape(w)}</strong>'
         ),
     ),
-    "ink": ("手寫墨水", INK, lambda w: f"<div>{html.escape(w)}</div>"),
-    "wave": ("字母波浪", WAVE, lambda w: _letters(w, 0.09)),
-    "type": ("打字機", TYPE, lambda w: _letters(w, 0.11) + "<b></b>"),
+    "ink": ("Handwriting", INK, lambda w: f"<div>{html.escape(w)}</div>"),
+    "wave": ("Letter wave", WAVE, lambda w: _letters(w, 0.09)),
+    "type": ("Typewriter", TYPE, lambda w: _letters(w, 0.11) + "<b></b>"),
     "stack": (
-        "洗牌",
+        "Shuffle",
         STACK,
         lambda w: f'<div class="deck">{f"<div>{html.escape(w)}</div>" * 3}</div>',
     ),
-    "dots": ("點陣漣漪", DOTS, lambda w: f'<div class="grid">{_dots()}</div>'),
+    "dots": ("Dot ripple", DOTS, lambda w: f'<div class="grid">{_dots()}</div>'),
 }
 
 
@@ -175,18 +175,18 @@ def animation(word, style=None):
 
 
 def panel(text, word, key, switch=True):
-    """動畫＋一行說明。說明跟動畫分開放，文字更新時動畫不會重來。"""
+    """Animation plus one line of text, kept separate so new text does not restart it."""
     animation(word)
     with st.container(horizontal=True, vertical_alignment="center"):
         st.caption(text, width="stretch")
         if switch:
             st.button(
-                "換一款", key=f"next-{key}", type="tertiary", on_click=choose_next
+                "Next style", key=f"next-{key}", type="tertiary", on_click=choose_next
             )
 
 
 def queue(rows, height=132):
-    """可以捲動的排隊清單。rows：[(狀態, 單字), ...]"""
+    """Scrollable queue. rows: [(status, word), ...]"""
     marks = {
         "ready": ":green[:material/check:]",
         "working": ":primary[:material/edit:]",
@@ -201,12 +201,16 @@ def queue(rows, height=132):
         st.markdown("  \n".join(lines))
 
 
+def count(n, noun):
+    return f"{n} {noun}" + ("" if n == 1 else "s")
+
+
 def md(text):
-    """讓單字或模型寫的文字照原樣顯示，不被當成 Markdown。"""
+    """Show words and model output as they are, not as Markdown."""
     return "".join("\\" + c if c in r"\`*_[]<>#$~:|" else c for c in text)
 
 
-# ---------------------------------------------------------------- 背景工作
+# ---------------------------------------------------------------- Background jobs
 
 
 @st.cache_resource
@@ -215,7 +219,7 @@ def _jobs():
 
 
 def start(kind, fn, *args):
-    """在背景執行 fn，換頁也不會中斷。同一種工作一次只跑一個。"""
+    """Run fn in the background, across page changes. One job of each kind at a time."""
     pool, jobs = _jobs()
     if kind not in jobs:
         jobs[kind] = pool.submit(fn, *args)
@@ -226,7 +230,7 @@ def busy(kind):
 
 
 def wait(kind, text, word):
-    """還在跑就顯示動畫並回傳 None；跑完回傳結果（只回傳一次）。"""
+    """Show the animation and return None while running; return the result once when done."""
     jobs = _jobs()[1]
     job = jobs.get(kind)
     if job is None:
@@ -234,7 +238,7 @@ def wait(kind, text, word):
     if job.done():
         jobs.pop(kind, None)
         if job.exception():
-            st.error(f"沒有完成，可以再試一次：{job.exception()}")
+            st.error(f"Not finished. You can try again: {job.exception()}")
             return None
         return job.result()
 
@@ -249,24 +253,27 @@ def wait(kind, text, word):
     return None
 
 
-# ---------------------------------------------------------------- 預覽頁
+# ---------------------------------------------------------------- Preview page
 
 
 def page():
-    st.title("等待動畫")
-    word = st.text_input("用這個字試播", "serendipity", max_chars=18) or "serendipity"
+    st.title("Waiting animation")
+    word = (
+        st.text_input("Preview with this word", "serendipity", max_chars=18)
+        or "serendipity"
+    )
     now = current()
 
-    st.subheader("實際等待時的樣子", anchor=False)
+    st.subheader("What waiting looks like", anchor=False)
     with st.container(border=True):
-        panel(f"正在寫「{md(word)}」，第 3 / 7 個", word, "demo")
+        panel(f"Writing “{md(word)}”, 3 of 7", word, "demo")
         st.progress(2 / 7)
         queue(
             [("ready", "placate"), ("ready", "wistful"), ("working", word)]
             + [("queued", w) for w in ("brazen", "ephemeral", "tacit", "hitch a ride")]
         )
 
-    st.subheader("全部款式", anchor=False)
+    st.subheader("All styles", anchor=False)
     columns = st.columns(2)
     for i, (name, (label, _, _)) in enumerate(STYLES.items()):
         with columns[i % 2].container(border=True):
@@ -274,7 +281,7 @@ def page():
             with st.container(horizontal=True, vertical_alignment="center"):
                 st.markdown(f"**{label}**", width="stretch")
                 st.button(
-                    "使用中" if name == now else "用這個",
+                    "In use" if name == now else "Use this",
                     key=f"use-{name}",
                     disabled=name == now,
                     on_click=choose,

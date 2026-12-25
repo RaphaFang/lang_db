@@ -1,9 +1,12 @@
-"""背景工作：第一步逐字產生卡片草稿，第二步算向量，各由介面上的按鈕啟動。
+"""Background work: step 1 writes card drafts one by one, step 2 computes vectors.
+Each step is started by its own button in the UI.
 
-介面把字丟進來就能繼續做別的事。一次只跑一個模型工作：兩個 Qwen 載入後各約 20GB，
-36GB 的機器放不下。開始一步之前會先把另一步的模型移出記憶體；兩步都按了，就先寫完卡片再算向量。
+The UI drops words in and stays usable. Only one model job runs at a time: each Qwen takes
+about 20 GB once loaded, and 36 GB cannot hold both. A step unloads the other step's model
+before it starts; if both are requested, cards come first.
 
-草稿存在 drafts.json，重開程式也不會不見；存進 voc_t 或捨棄後才刪掉。
+Drafts live in drafts.json, so they survive a restart. They are removed once saved to
+voc_t or discarded.
 """
 
 import json
@@ -22,15 +25,17 @@ class Worker:
     def __init__(self, path=DRAFTS_FILE, start=True):
         self.path = path
         self.cond = threading.Condition()
-        self.drafts = self._load()  # [{id, input, status, card, error}, ...] 依加入順序
-        self.embedding = None  # 補算中：(完成數, 總數)
+        self.drafts = (
+            self._load()
+        )  # [{id, input, status, card, error}, ...] in order added
+        self.embedding = None  # while running: (done, total)
         self.embed_error = None
-        self.embed_wanted = False  # 按了「計算向量」，還沒輪到
-        self.embedded = []  # 這次開程式以來算好的 [(id, word), ...]，新的在前
+        self.embed_wanted = False  # Compute vectors was pressed, waiting its turn
+        self.embedded = []  # done since the app started: [(id, word), ...], newest first
         if start:
             threading.Thread(target=self._run, daemon=True).start()
 
-    # ---- 介面呼叫 ----
+    # ---- called by the UI ----
 
     def submit(self, words):
         with self.cond:
@@ -79,7 +84,7 @@ class Worker:
         with self.cond:
             return self.embed_wanted or self.embedding is not None
 
-    # ---- 內部 ----
+    # ---- internal ----
 
     def _load(self):
         if not os.path.isfile(self.path):
@@ -87,12 +92,12 @@ class Worker:
         with open(self.path, encoding="utf-8") as f:
             drafts = json.load(f)
         for d in drafts:
-            if d["status"] == WORKING:  # 上次產生到一半就關掉了
+            if d["status"] == WORKING:  # the app was closed while writing this one
                 d["status"] = QUEUED
         return drafts
 
     def _changed(self):
-        """呼叫時必須持有 self.cond。先寫暫存檔再換名，避免寫到一半壞掉。"""
+        """Call with self.cond held. Writes a temp file, then renames, so it never half-writes."""
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.drafts, f, ensure_ascii=False, indent=1)
@@ -100,7 +105,7 @@ class Worker:
         self.cond.notify_all()
 
     def _next(self):
-        """等到有事做。回傳要產生的草稿，或 None 代表該補算向量。"""
+        """Wait for work. Returns the draft to write, or None when vectors are due."""
         with self.cond:
             while True:
                 for d in self.drafts:
@@ -110,7 +115,7 @@ class Worker:
                         return d
                 if self.embed_wanted:
                     self.embed_wanted = False
-                    self.embedding = (0, 0)  # 還不知道有幾個字
+                    self.embedding = (0, 0)  # word count not known yet
                     return None
                 self.cond.wait()
 
@@ -128,9 +133,11 @@ class Worker:
                 models.release(embed.MODEL)
             cards = add_words.generate([draft["input"]])
             if len(cards) != 1:
-                raise ValueError(f"模型回了 {len(cards)} 張卡片，預期 1 張。")
+                raise ValueError(f"The model returned {len(cards)} cards, expected 1.")
             result = {"status": READY, "card": cards[0].model_dump(), "error": None}
-        except Exception as e:  # 模型沒開、格式不對等等：留給介面顯示，可以重試
+        except (
+            Exception
+        ) as e:  # model off, bad format, ...: shown in the UI, can be retried
             result = {"status": ERROR, "error": f"{type(e).__name__}: {e}"}
         with self.cond:
             draft.update(result)
@@ -149,7 +156,7 @@ class Worker:
                         models.release(llm.MODEL)
                     try:
                         embed.backfill(conn, progress)
-                    finally:  # 中途失敗也列出已經算好的
+                    finally:  # after a failure, still list the finished ones
                         conn.rollback()
                         left = set(embed.missing(conn))
                         done = [w for w in todo if w not in left]
@@ -198,7 +205,7 @@ def _selfcheck():
         log.append("embed")
         todo.pop(0)
         on_progress(1, 2)
-        raise RuntimeError("半路斷線")
+        raise RuntimeError("connection lost")
 
     try:
         add_words.generate = fake
@@ -213,17 +220,21 @@ def _selfcheck():
                 break
             time.sleep(0.02)
         got = [(d["input"], d["status"]) for d in w.snapshot()]
-        assert got == [("pivot", READY), ("bad", ERROR)], got  # 重複的字只收一次
-        assert embed.MODEL in log and "embed" not in log  # 沒按按鈕就不算向量
+        assert got == [("pivot", READY), ("bad", ERROR)], (
+            got
+        )  # duplicates are accepted once
+        assert (
+            embed.MODEL in log and "embed" not in log
+        )  # no vectors without the button
         log.clear()
         w.request_embeddings()
         for _ in range(100):
             if not w.embed_busy():
                 break
             time.sleep(0.02)
-        assert log == [llm.MODEL, "embed"], log  # 先移走寫卡片的模型
-        assert w.embedded == [(1, "pivot")] and "半路斷線" in w.embed_error
-        # 重新載入：草稿還在，做到一半的回到排隊
+        assert log == [llm.MODEL, "embed"], log  # the card model is unloaded first
+        assert w.embedded == [(1, "pivot")] and "connection lost" in w.embed_error
+        # reload: drafts survive, a half-done one is queued again
         with w.cond:
             w.drafts[0]["status"] = WORKING
             w._changed()

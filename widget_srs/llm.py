@@ -1,6 +1,7 @@
-"""LLM 入口：預設用本機 Ollama 的 Qwen，不用 API key、資料不出電腦。
+"""The text model: local Qwen through Ollama by default, no API key, nothing leaves the machine.
 
-LANG_LLM_MODEL 可換模型；名稱以 "claude" 開頭時改走 Claude API（需 ANTHROPIC_API_KEY）。
+LANG_LLM_MODEL picks another model; names starting with "claude" use the Claude API
+(needs ANTHROPIC_API_KEY).
 """
 
 import os
@@ -13,7 +14,7 @@ def is_claude():
 
 
 def structured(system, prompt, schema):
-    """回傳符合 schema（pydantic model）的物件；格式不對會丟 ValidationError。"""
+    """Return an object matching schema (a pydantic model); raises ValidationError if malformed."""
     if is_claude():
         import anthropic
 
@@ -42,7 +43,7 @@ def structured(system, prompt, schema):
 
 
 def stream(prompt):
-    """逐段吐出純文字（批改用）。"""
+    """Yield plain text piece by piece (used for grading)."""
     if is_claude():
         import anthropic
 

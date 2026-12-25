@@ -14,10 +14,10 @@ def main(lang=None, limit=50):
     conn = review.get_conn()
     cards = review.due_cards(conn, lang=lang, limit=limit)
     if not cards:
-        print("今天沒有要複習的 🎉")
+        print("Nothing to review today 🎉")
         return
 
-    print(f"今天要複習 {len(cards)} 個字。 1=Again 2=Hard 3=Good 4=Easy, q=結束\n")
+    print(f"{len(cards)} words to review today. 1=Again 2=Hard 3=Good 4=Easy, q=quit\n")
     done = 0
     for word_id, word, wlang, *_ in cards:
         with conn.cursor() as cur:
@@ -28,7 +28,7 @@ def main(lang=None, limit=50):
             definition, sentences, relations = cur.fetchone()
 
         print(f"\n─── {word}  [{wlang}] ───")
-        ans = input("  先回想，按 Enter 看解釋… ")
+        ans = input("  Recall it, then press Enter for the answer… ")
         if ans.strip().lower() == "q":
             break
         print(f"  {definition}")
@@ -37,27 +37,27 @@ def main(lang=None, limit=50):
         syn = (relations or {}).get("synonyms") or []
         ant = (relations or {}).get("antonyms") or []
         if syn:
-            print("  近義: " + ", ".join(syn))  # LLM 標註
+            print("  Synonyms: " + ", ".join(syn))  # LLM 標註
         if ant:
-            print("  反義: " + ", ".join(ant))  # LLM 標註（embedding 給不出）
+            print("  Antonyms: " + ", ".join(ant))  # LLM 標註（embedding 給不出）
         sims = embed.similar(conn, word_id)  # embedding 現查，跨語言、無標籤
         if sims:
-            print("  語意相近: " + ", ".join(w for w, _ in sims))
+            print("  Similar: " + ", ".join(w for w, _ in sims))
 
-        rating = input("  你的評分 (1-4, q=結束, Enter=跳過): ").strip().lower()
+        rating = input("  Your rating (1-4, q=quit, Enter=skip): ").strip().lower()
         if rating == "q":
             break
         if rating not in RATINGS:
-            print("  跳過。")
+            print("  Skipped.")
             continue
 
         out = review.apply_review(conn, word_id, int(rating))
         done += 1
         print(
-            f"  ✓ 下次複習：+{out['interval']} 天  (stability={out['stability']:.1f})"
+            f"  ✓ Next review: +{out['interval']} days  (stability={out['stability']:.1f})"
         )
 
-    print(f"\n本次複習了 {done} 個字。收工。")
+    print(f"\nReviewed {done} words. Done.")
     conn.close()
 
 

@@ -1,4 +1,7 @@
-"""請模型寫的教材：易混字辨析、用今天的字寫短文。寫好就存進 data/，之後看不用再等。"""
+"""Material written by the model: word comparisons and short readings.
+
+Results are saved in data/, so they open at once next time.
+"""
 
 import re
 
@@ -46,30 +49,31 @@ class Reading(BaseModel):
     questions: list[ChoiceQuestion]
 
 
-COMPARE = f"""你是英文老師，學生分不清一組意思相近的單字。用繁體中文講解，例句用英文。
+COMPARE = f"""You are an English teacher. The student cannot tell apart a set of words with similar meanings.
+Write every explanation in Traditional Chinese (Taiwan usage) and every example in English.
 
-- summary：2~3 句，點出這組字最關鍵的差別。
-- words：每個單字一筆，word 照抄輸入的寫法。
-  - core：一句話講它獨有的核心意思，要能跟其他字區分開。
-  - usage：語氣、正式程度、常見搭配（列 2~3 個英文搭配）。
-  - example：一句自然的英文例句，換成同組其他字會不對或不自然。
-- questions：每個單字各出一題選字填空，順序打散。
-  - sentence：英文句子，答案的位置寫成 {BLANK}，句子裡不能出現答案。
-    上下文線索要足夠明確，只有一個字最合適；空格要能直接填入單字原形。
-    用日常或工作情境出題，不要考文法術語。
-  - answer：照抄 words 裡的寫法。
-  - reason：為什麼是這個字，而不是另外幾個。"""
+- summary: 2-3 sentences in Traditional Chinese on the key difference within the set.
+- words: one entry per word; copy "word" exactly as given.
+  - core: one sentence in Traditional Chinese on the meaning only this word has, so it stands apart from the others.
+  - usage: in Traditional Chinese, its tone, formality and common collocations (list 2-3 collocations in English).
+  - example: one natural English sentence where the other words of the set would be wrong or sound odd.
+- questions: one fill-in-the-blank question per word, in shuffled order.
+  - sentence: an English sentence with {BLANK} where the answer goes. The answer must not appear in the sentence.
+    Give enough context that only one word fits best, and make the blank take the base form of the word.
+    Use everyday or work situations. Do not test grammar terms.
+  - answer: copied exactly from "words".
+  - reason: in Traditional Chinese, why it is this word and not the others."""
 
-READING = """你是英文分級讀物作者。用指定的目標單字寫一篇短文，給正在背這些單字的學生讀。
+READING = """You write graded readers in English. Write a short text with the given target words for a student who is learning them.
 
-- 長度約 {length} 個英文字，分 3 段；內容要連貫、有具體情節或觀點，不能只是把單字串起來。
-- 從目標單字裡挑 5~6 個能自然放進同一個故事的來用，可以依文法變化詞形，用法要典型。
-  放不進去的就不用，不要硬塞。
-- 目標單字以外的用字維持在 B1~B2，讓學生能靠上下文猜出目標單字的意思。
-- title：英文標題。
-- paragraphs：每段的 english 是原文，chinese 是通順的繁體中文翻譯，不夾雜英文。
-- questions：3 題英文閱讀理解選擇題，每題 4 個選項；answer 照抄正確選項的完整文字；
-  reason 用繁體中文說明，並指出根據文章哪裡。"""
+- About {length} English words in 3 paragraphs. It must be coherent, with a concrete plot or point of view, not a string of vocabulary.
+- Pick 5-6 target words that fit naturally into one story. You may inflect them; use them in a typical way.
+  Leave out the ones that do not fit. Do not force them in.
+- Keep all other vocabulary at B1-B2, so the student can guess the target words from context.
+- title: an English title.
+- paragraphs: "english" is the original text; "chinese" is a fluent Traditional Chinese (Taiwan usage) translation with no English mixed in.
+- questions: 3 multiple-choice reading comprehension questions in English with 4 options each. "answer" copies the full text of the correct option.
+  "reason" explains it in Traditional Chinese and points to the place in the text."""
 
 
 def _ask(system, prompt, schema):
@@ -79,11 +83,11 @@ def _ask(system, prompt, schema):
 
 
 def _listing(words):
-    return "\n".join(f"- {w}：{d}" for w, d in words)
+    return "\n".join(f"- {w}: {d}" for w, d in words)
 
 
 def clean_comparison(result, words):
-    """丟掉壞掉的題目：沒有空格、答案不在這組字裡、或句子洩漏答案。"""
+    """Drop broken questions: no blank, answer not in the set, or answer given away."""
     known = {w.lower(): w for w in words}
     good = []
     for q in result.questions:
@@ -110,9 +114,9 @@ def clean_reading(result):
 
 
 def compare(words) -> str:
-    """words：[(word, definition), ...]。回傳存檔的 id。"""
+    """words: [(word, definition), ...]. Returns the id of the saved entry."""
     names = [w for w, _ in words]
-    result = _ask(COMPARE, "請辨析這組單字：\n" + _listing(words), Comparison)
+    result = _ask(COMPARE, "Compare these words:\n" + _listing(words), Comparison)
     result = clean_comparison(result, names)
     return store.add("comparisons", {"group": names, **result.model_dump()})
 
@@ -120,7 +124,7 @@ def compare(words) -> str:
 def write_reading(words, topic, length=180) -> str:
     result = _ask(
         READING.format(length=length),
-        f"主題：{topic}\n\n目標單字：\n{_listing(words)}",
+        f"Topic: {topic}\n\nTarget words:\n{_listing(words)}",
         Reading,
     )
     return store.add(
@@ -134,7 +138,7 @@ def write_reading(words, topic, length=180) -> str:
 
 
 def confusable(conn, limit=40):
-    """字庫裡最容易混淆的字：向量很近、又不是同一個字根的單字，每組 3~4 個。"""
+    """Words that are easy to mix up: close vectors, different roots, 2 to 4 per set."""
     with conn.cursor() as cur:
         cur.execute(
             """SELECT a.word, b.word
@@ -155,7 +159,7 @@ def confusable(conn, limit=40):
         if a in used or b in used:
             continue
         group = [a, b]
-        # 只收跟前兩個字都近的，整組才真的互相容易混淆
+        # only words close to both of the first two, so the whole set is confusable
         group += [w for w in near[a] if w in near[b] and w not in used][:2]
         used.update(group)
         groups.append(group)

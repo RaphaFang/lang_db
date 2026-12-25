@@ -81,33 +81,37 @@ reply). Both are gitignored.
 streamlit run app.py      # http://localhost:8510
 ```
 
-- **今天** — what is due, a suggested order, review history, words you keep missing.
-- **複習** — reveal with Space, rate with 1–4, skip with S, hear it with P.
-- **填空** — see the definition and an example with the word blanked out, type the word.
-- **聽寫** — hear a word or a whole sentence and type it; sentences are checked word by word.
-- **易混字** — the closest words in your list, compared by Qwen, with a short quiz.
-- **短文** — Qwen writes a short text using words that are due, with translation,
+- **Today** — what is due, a suggested order, review history, words you keep missing.
+- **Review** — reveal with Space, rate with 1–4, skip with S, hear it with P.
+- **Fill in the blank** — see the definition and an example with the word blanked out, type the word.
+- **Dictation** — hear a word or a whole sentence and type it; sentences are checked word by word.
+- **Similar words** — the closest words in your list, compared by Qwen, with a short quiz.
+- **Reading** — Qwen writes a short text using words that are due, with translation,
   audio and three questions.
 - **Writing practice** — write with a group of related words; the local Qwen grades it.
-  看批改 prompt shows exactly what is sent; the wording is `SYSTEM_GRADE` in `practice.py`.
-- **加字** — two steps, one button each: Qwen writes the cards (edit and save them
-  under 卡片結果), then the embedding model computes vectors for the saved words
-  (under 向量結果, with each word's nearest neighbours). Unsaved cards are kept in
+  "Show grading prompt" shows exactly what is sent; the wording is `SYSTEM_GRADE` in `practice.py`.
+- **Add words** — two steps, one button each: Qwen writes the cards (edit and save them
+  under Cards), then the embedding model computes vectors for the saved words
+  (under Vectors, with each word's nearest neighbours). Unsaved cards are kept in
   `drafts.json`.
-- **字庫** — search, edit and delete saved words. Changing a word or its definition
-  clears its vector; run 計算向量 afterwards.
-- **等待動畫** — preview the seven waiting animations and pick one.
+- **Library** — search, edit and delete saved words. Changing a word or its definition
+  clears its vector; run Compute vectors afterwards.
+- **Waiting animation** — preview the seven waiting animations and pick one.
 
-填空, 聽寫 and 短文 count into `learning_t` (`writing_count`, `listening_count`,
-`reading_count`, and `failure_count` for misses). A miss in 填空 or 聽寫 also moves the
-next review up to tomorrow, unless it is due sooner. The FSRS difficulty and stability
-only change in 複習. Words you have not reviewed yet are not counted.
+Fill in the blank, Dictation and Reading count into `learning_t` (`writing_count`,
+`listening_count`, `reading_count`, and `failure_count` for misses). A miss in Fill in
+the blank or Dictation also moves the next review up to tomorrow, unless it is due
+sooner. The FSRS difficulty and stability only change in Review. Words you have not
+reviewed yet are not counted.
 
 The two models take about 20 GB each once loaded, so only one stays in memory:
-starting a step unloads the other step's model, and 釋放模型 unloads one by hand.
+starting a step unloads the other step's model, and Release model unloads one by hand.
 Ollama also drops a model after 5 idle minutes. The lights at the bottom left show
 what is loaded, checked every 15 seconds; the check only reads Ollama's list and
 never loads a model.
+
+The interface and messages are in English. Definitions, translations and Qwen's
+explanations are in Traditional Chinese.
 
 Everything below is the command-line version of the same thing.
 

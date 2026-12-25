@@ -1,9 +1,10 @@
-"""填空與聽寫：出題、比對答案、記錄次數。不需要模型。
+"""Fill in the blank and dictation: pick questions, check answers, count results. No model.
 
-答對時把 learning_t 的 writing_count（填空）或 listening_count（聽寫）加 1，
-答錯加 failure_count，並把下次複習提前到明天（本來就更早的不動）。
-只改日期，不改 FSRS 的難度和穩定度，也不寫 review_log_t：練習不是一次複習評分，
-混進去會弄髒訓練排程用的資料。還沒複習過的字沒有 learning_t，不記錄。
+A right answer adds 1 to writing_count (fill in the blank) or listening_count (dictation)
+in learning_t. A miss adds 1 to failure_count and moves the next review up to tomorrow,
+unless it is due sooner. Only the date changes, never FSRS difficulty or stability, and
+nothing goes into review_log_t: practice is not a review rating and would pollute the data
+the scheduler is trained on. Words never reviewed have no learning_t row and are not counted.
 """
 
 import difflib
@@ -14,7 +15,7 @@ _TAIL = r"(?:s|es|ed|d|ing|er|ers|ly|'s)?"
 
 
 def _forms(token):
-    """一個英文字的常見變化：confine -> confined、confining…（不含不規則變化）"""
+    """Common forms of a word: confine -> confined, confining, ... (no irregular forms)."""
     forms = [re.escape(token) + _TAIL]
     if token[-1] in "eE":
         forms.append(re.escape(token[:-1]) + "(?:ing|ed|er|ers)")
@@ -25,7 +26,7 @@ def _forms(token):
 
 
 def pattern(word):
-    """在句子裡找這個字或片語；片語只有第一個字會變化（stumbled upon）。"""
+    """Find the word or phrase in a sentence; mainly the first word of a phrase inflects."""
     tokens = word.replace("’", "'").split()
     parts = [_forms(tokens[0])] + [re.escape(t) for t in tokens[1:]]
     if len(tokens) > 1:
@@ -35,7 +36,7 @@ def pattern(word):
 
 
 def blank(word, sentences):
-    """(前文, 答案, 後文)；例句裡找不到這個字就回傳 None。"""
+    """(before, answer, after), or None if no example contains the word."""
     for s in sentences or []:
         m = pattern(word).search(s)
         if m:
@@ -44,8 +45,8 @@ def blank(word, sentences):
 
 
 def mask(word, text):
-    """把解釋裡出現的答案遮起來。"""
-    return pattern(word).sub("＿＿＿", text or "")
+    """Hide the answer where it appears in the definition."""
+    return pattern(word).sub("___", text or "")
 
 
 def _norm(text):
@@ -53,7 +54,7 @@ def _norm(text):
 
 
 def check(typed, answer, word):
-    """'right'、'form'（字對了但詞形不對）或 'wrong'"""
+    """'right', 'form' (right word, wrong form) or 'wrong'."""
     if _norm(typed) == _norm(answer):
         return "right"
     return "form" if pattern(word).fullmatch(typed.strip()) else "wrong"
@@ -64,7 +65,7 @@ def _words(text):
 
 
 def compare(typed, target):
-    """聽寫逐字比對：[(目標的字, 有沒有寫對), ...]，忽略大小寫與標點。"""
+    """Word-by-word check: [(target word, correct?), ...], ignoring case and punctuation."""
     want = _words(target)
     good = set()
     matcher = difflib.SequenceMatcher(a=want, b=_words(typed), autojunk=False)
@@ -74,7 +75,7 @@ def compare(typed, target):
 
 
 def heard(typed, cut):
-    """整句聽寫時，要練的那個字有沒有寫對；句子其他地方寫錯不算它的錯。"""
+    """In sentence dictation: was the studied word right? Other mistakes do not count."""
     before, answer, _ = cut
     start = len(_words(before))
     flags = compare(typed, "".join(cut))[start : start + len(_words(answer))]
@@ -82,7 +83,7 @@ def heard(typed, cut):
 
 
 def pick(conn, column, n=10, learned_only=True):
-    """出題用的字：這項練習做得最少的優先，同次數隨機。"""
+    """Words for a round: least practiced in this exercise first, random within a tie."""
     assert column in (CLOZE, DICTATION)
     join = "JOIN" if learned_only else "LEFT JOIN"
     with conn.cursor() as cur:
@@ -112,7 +113,7 @@ def pick(conn, column, n=10, learned_only=True):
 
 
 def record(conn, word_id, column, ok) -> bool:
-    """記一次練習。答錯而且複習日因此提前時回傳 True。"""
+    """Record one answer. True if a miss moved the review date up."""
     assert column in (CLOZE, DICTATION, "reading_count")
     target = column if ok else "failure_count"
     with conn.cursor() as cur:
@@ -142,13 +143,15 @@ if __name__ == "__main__":
     assert blank("commit", ["He is committing it."])[1] == "committing"
     assert blank("art", ["An article."]) is None
     assert blank("don’t worry", ["Don't worry, dear."])[1] == "Don't worry"
-    assert mask("confine", "confine 強調限制") == "＿＿＿ 強調限制"
+    assert mask("confine", "confine 強調限制") == "___ 強調限制"
     assert check("Confined ", "confined", "confine") == "right"
     assert check("confine", "confined", "confine") == "form"
     assert check("confide", "confined", "confine") == "wrong"
     got = compare("the cat sit on mat", "The cat sat on the mat.")
     assert [w for w, ok in got if not ok] == ["sat", "the"], got
     cut = ("The quiet design has ", "appeal", " for people.")
-    assert heard("the quite design has appeal", cut)  # 別的字寫錯，appeal 有聽出來
+    assert heard(
+        "the quite design has appeal", cut
+    )  # another word is wrong, "appeal" was heard
     assert not heard("the quiet design has a peel for people", cut)
     print("OK  drill")

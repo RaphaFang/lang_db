@@ -1,4 +1,7 @@
-"""放在 data/ 的小型 JSON 檔：介面設定、模型寫好的短文與辨析。字庫和複習紀錄在 Postgres。"""
+"""Small JSON files in data/: UI settings, generated readings and comparisons.
+
+Words and review history are in Postgres.
+"""
 
 import json
 import os
@@ -19,7 +22,7 @@ def load(name, default):
 
 
 def save(name, value):
-    """先寫暫存檔再換名，避免寫到一半壞掉。"""
+    """Write a temp file, then rename, so it never half-writes."""
     os.makedirs(DIR, exist_ok=True)
     path = os.path.join(DIR, f"{name}.json")
     with open(path + ".tmp", "w", encoding="utf-8") as f:
@@ -28,7 +31,7 @@ def save(name, value):
 
 
 def add(name, entry) -> str:
-    """把一筆放到清單最前面，回傳它的 id。"""
+    """Put an entry at the front of the list and return its id."""
     entry = {
         "id": uuid.uuid4().hex,
         "at": datetime.now().isoformat(timespec="minutes"),

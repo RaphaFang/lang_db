@@ -1,4 +1,4 @@
-"""短文：Qwen 用該複習的字寫一篇短文，讓單字在上下文裡再出現一次。"""
+"""Reading: Qwen writes a short text with words that are due, so they show up in context."""
 
 import random
 import re
@@ -10,7 +10,15 @@ from ui.drills import play
 from ui.waiting import md
 from widget_srs import coach, drill, llm, review, speech, store
 
-TOPICS = ["日常生活", "職場", "科技", "旅行", "懸疑故事", "歷史", "科學新知"]
+TOPICS = [
+    "Daily life",
+    "Work",
+    "Technology",
+    "Travel",
+    "Mystery story",
+    "History",
+    "Science news",
+]
 
 
 def generate():
@@ -26,7 +34,7 @@ def generate():
             )
             words = cur.fetchall()
     if not words:
-        st.toast("今天沒有要複習的字，明天再來。")
+        st.toast("No words are due today. Come back tomorrow.")
         return
     waiting.start(
         "reading",
@@ -47,7 +55,7 @@ def highlight(text, words):
 
 
 def _finish(entry_id, words):
-    """看完並對過答案，學過的字記一次閱讀；同一篇只記一次。"""
+    """After the answers are checked, count one reading per learned word, once per text."""
     entries = store.load("readings", [])
     entry = next(e for e in entries if e["id"] == entry_id)
     if entry.get("read"):
@@ -64,25 +72,25 @@ def _show(entry):
     i = entry["id"]
     st.header(md(entry["title"]), anchor=False)
     full = "\n".join(p["english"] for p in entry["paragraphs"])
-    if speech.available() and st.toggle("朗讀全文", key=f"listen-{i}"):
+    if speech.available() and st.toggle("Read aloud", key=f"listen-{i}"):
         play(full)
-    chinese = st.toggle("顯示中文翻譯", key=f"zh-{i}")
+    chinese = st.toggle("Show Chinese translation", key=f"zh-{i}")
     for p in entry["paragraphs"]:
         st.markdown(highlight(p["english"], entry["targets"]))
         if chinese:
             st.caption(md(p["chinese"]))
 
     used = [w for w in entry["targets"] if drill.pattern(w).search(full)]
-    with st.expander(f"這篇的目標單字（{len(used)}）"):
+    with st.expander(f"Target words in this text ({len(used)})"):
         with review.get_conn() as conn, conn.cursor() as cur:
             cur.execute(
                 "SELECT word, definition FROM voc_t WHERE word = ANY(%s)", (used,)
             )
             for word, definition in cur.fetchall():
-                st.markdown(f"**{md(word)}**　{md(definition or '')}")
+                st.markdown(f"**{md(word)}** — {md(definition or '')}")
 
     if entry["questions"]:
-        st.subheader("讀懂了嗎", anchor=False)
+        st.subheader("Did you get it?", anchor=False)
         with st.form(f"read-{i}"):
             picks = [
                 st.radio(
@@ -94,29 +102,29 @@ def _show(entry):
                 )
                 for n, q in enumerate(entry["questions"], 1)
             ]
-            sent = st.form_submit_button("對答案", type="primary")
+            sent = st.form_submit_button("Check answers", type="primary")
         if sent:
             for n, (q, pick) in enumerate(
                 zip(entry["questions"], picks, strict=True), 1
             ):
                 ok = pick == q["answer"]
                 mark = ":green[:material/check:]" if ok else ":red[:material/close:]"
-                st.markdown(f"{mark} {n}. **{md(q['answer'])}**　{md(q['reason'])}")
+                st.markdown(f"{mark} {n}. **{md(q['answer'])}** — {md(q['reason'])}")
             _finish(i, used)
 
 
 def page():
-    st.title("短文")
-    st.caption(f"由 {llm.MODEL} 用今天該複習的字寫成")
-    new = waiting.wait("reading", "正在寫短文，大約一分鐘", "Once upon")
+    st.title("Reading")
+    st.caption(f"Written by {llm.MODEL} with the words due today")
+    new = waiting.wait("reading", "Writing the text, about a minute", "Once upon")
     if new:
         st.session_state["reading-pick"] = new
     if not waiting.busy("reading"):
         with st.container(horizontal=True, vertical_alignment="bottom"):
             st.selectbox(
-                "主題", TOPICS, key="topic", accept_new_options=True, width=260
+                "Topic", TOPICS, key="topic", accept_new_options=True, width=260
             )
-            st.button("寫一篇新的", type="primary", on_click=generate)
+            st.button("Write a new one", type="primary", on_click=generate)
 
     entries = {e["id"]: e for e in store.load("readings", [])}
     if not entries:
@@ -125,10 +133,10 @@ def page():
         st.session_state["reading-pick"] = next(iter(entries))
     st.divider()
     pick = st.selectbox(
-        "文章",
+        "Text",
         list(entries),
         format_func=lambda k: (
-            entries[k]["title"] + ("（已讀）" if entries[k].get("read") else "")
+            entries[k]["title"] + (" (read)" if entries[k].get("read") else "")
         ),
         key="reading-pick",
     )
